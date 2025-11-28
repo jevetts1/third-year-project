@@ -50,6 +50,7 @@ Gaining better understand of Motif and MaestroMotif:
     - The reward models correspond to each skill.
 4. Create intrinsic reward model $r_{\text{int}}$.
     - This is a function of $r_\phi$ that scales rewards based on number of interactions with the observation.
+    - It also has a $\mathbb{1}[r_\phi>\epsilon]$ "gatekeeper", which requires $r_\phi$ to output a value larger than some $\epsilon$ to reduce noise in rewards resulting from noisy LLM preferences.
 5. Generate skill initiation and termination functions using LLM.
     - The LLM produces code that initiates and terminates each separate skill. This is based on the prompt and the skill descriptors designed by the researchers.
 6. Generate skill policy using LLM.
