@@ -1,9 +1,8 @@
 import torch
 from torch import nn
+import gymnasium as gym
 
 from sample_factory.model.encoder import Encoder
-from sample_factory.model.model_utils import nonlinearity
-
 
 class MiniHackEncoder(Encoder):
     def __init__(self, cfg, obs_space):
@@ -14,13 +13,13 @@ class MiniHackEncoder(Encoder):
 
         entity_dim = 64
         message_dim = 32
+        
+        # --- Embeddings ---
+        # Increased to 6500 for safety against out-of-bounds indices
+        self.observation_embedding = nn.Embedding(6500, entity_dim)
+        self.message_embedding = nn.Embedding(500, message_dim, padding_idx=0)
 
-        # there are 5991 entities
-        self.observation_embedding = nn.Embedding(5991, entity_dim)
-        # 256 embeddings, for 8bit ascii encoding, set pad index to 0 (no character present)
-        self.message_embedding = nn.Embedding(256, message_dim, padding_idx=0)
-
-        # Convnet for full entity observations
+        # --- 1. Full Observation ConvNet ---
         self.full_obs_convnet = nn.Sequential(
             nn.Conv2d(entity_dim, 16, kernel_size=3, padding=1),
             nn.ELU(),
@@ -35,7 +34,7 @@ class MiniHackEncoder(Encoder):
             nn.Flatten(),
         )
 
-        # Convnet for the cropped observations
+        # --- 2. Cropped Observation ConvNet ---
         self.crop_obs_convnet = nn.Sequential(
             nn.Conv2d(entity_dim, 16, kernel_size=3, padding=1),
             nn.ELU(),
@@ -50,16 +49,9 @@ class MiniHackEncoder(Encoder):
             nn.Flatten(),
         )
 
-        # MLP for statistics
-        self.stats_mlp = nn.Sequential(
-            nn.LazyLinear(64),
-            nn.ReLU(),
-            nn.LazyLinear(64),
-            nn.ReLU()
-        )
-
-        # 6 layer 1d convnet with pooling on 1st, 2nd and 6th layers
-        self.message_convnet = nn.Sequential(
+        # --- 3. Message ConvNet (Feature Extractor) ---
+        # We split the linear layers off to calculate size dynamically
+        self.message_cnn_features = nn.Sequential(
             nn.Conv1d(message_dim, 64, kernel_size=7),
             nn.ReLU(),
             nn.MaxPool1d(kernel_size=3, stride=3),
@@ -76,45 +68,90 @@ class MiniHackEncoder(Encoder):
             nn.ReLU(),
             nn.MaxPool1d(kernel_size=3, stride=3),
             nn.Flatten(),
-            nn.LazyLinear(128),
+        )
+
+        # --- Calculate Output Sizes (The "Non-Lazy" Logic) ---
+        with torch.no_grad():
+            # Calculate Full Obs size: (1, 64, 21, 79)
+            # We use the shapes from obs_space if available, or hardcode defaults
+            h, w = obs_space["glyphs"].shape if "glyphs" in obs_space else (21, 79)
+            dummy_full = torch.zeros(1, entity_dim, h, w)
+            out_full_size = self.full_obs_convnet(dummy_full).shape[1]
+
+            # Calculate Crop Obs size: (1, 64, 9, 9)
+            hc, wc = obs_space["glyphs_crop"].shape if "glyphs_crop" in obs_space else (9, 9)
+            dummy_crop = torch.zeros(1, entity_dim, hc, wc)
+            out_crop_size = self.crop_obs_convnet(dummy_crop).shape[1]
+
+            # Calculate Message size: (1, 32, 256)
+            msg_len = obs_space["message"].shape[0] if "message" in obs_space else 256
+            dummy_msg = torch.zeros(1, message_dim, msg_len)
+            out_msg_size = self.message_cnn_features(dummy_msg).shape[1]
+            
+            # Stats size
+            stats_dim = obs_space["blstats"].shape[0]
+
+        # --- Define Linear Layers with Calculated Sizes ---
+        
+        # MLP for statistics
+        self.stats_mlp = nn.Sequential(
+            nn.Linear(stats_dim, 64),
             nn.ReLU(),
-            nn.LazyLinear(128),
+            nn.Linear(64, 64),
+            nn.ReLU()
+        )
+
+        # Message Head (attached to cnn features)
+        self.message_mlp_head = nn.Sequential(
+            nn.Linear(out_msg_size, 128),
+            nn.ReLU(),
+            nn.Linear(128, 128),
             nn.ReLU(),
         )
 
-        # encoding dim
+        # Final Fusion Layer
+        total_concat_size = out_full_size + out_crop_size + 128 + 64 
+        # (128 from message head, 64 from stats mlp)
+        
         self.fully_connected = nn.Sequential(
-            nn.LazyLinear(encoding_dim),
+            nn.Linear(total_concat_size, encoding_dim),
             nn.ReLU(),
             nn.Linear(encoding_dim, encoding_dim),
             nn.ReLU(),
         )
 
     def forward(self, obs_dict):
-        # Handle list of dicts (batch)
-        glyphs = torch.tensor(obs_dict["glyphs"], dtype=torch.long)
-        glyphs_crop = torch.tensor(obs_dict["glyphs_crop"], dtype=torch.long)
-        message = torch.tensor(obs_dict["message"], dtype=torch.long)
-        stats = torch.tensor(obs_dict["blstats"], dtype=torch.float)
+        # 1. Inputs & Clamping (Safety)
+        glyphs = obs_dict["glyphs"].long()
+        glyphs = glyphs.clamp(0, self.observation_embedding.num_embeddings - 1)
+        
+        glyphs_crop = obs_dict["glyphs_crop"].long()
+        glyphs_crop = glyphs_crop.clamp(0, self.observation_embedding.num_embeddings - 1)
+        
+        message = obs_dict["message"].long()
+        message = message.clamp(0, self.message_embedding.num_embeddings - 1)
+        
+        stats = obs_dict["blstats"]
 
         representation = []
         
-        # Glyphs
+        # 2. Process Glyphs
         g_emb = self.observation_embedding(glyphs).permute(0, 3, 1, 2)
         representation.append(self.full_obs_convnet(g_emb))
 
-        # Crops
+        # 3. Process Crops
         c_emb = self.observation_embedding(glyphs_crop).permute(0, 3, 1, 2)
         representation.append(self.crop_obs_convnet(c_emb))
 
-        # Messages
+        # 4. Process Messages (CNN -> MLP)
         m_emb = self.message_embedding(message).permute(0, 2, 1)
-        representation.append(self.message_convnet(m_emb))
+        m_feats = self.message_cnn_features(m_emb)
+        representation.append(self.message_mlp_head(m_feats))
 
-        # Stats
+        # 5. Process Stats
         representation.append(self.stats_mlp(stats))
 
-        # Combine everything
+        # 6. Combine
         vector = self.fully_connected(torch.cat(representation, dim=-1))
         normalised = nn.functional.normalize(vector, p=2, dim=1)
 
@@ -122,6 +159,3 @@ class MiniHackEncoder(Encoder):
 
     def get_out_size(self) -> int:
         return self.encoding_dim
-    
-
-

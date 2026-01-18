@@ -1,5 +1,5 @@
 import os
-os.environ["TORCH_DISABLE_CUDA_MEMORY_SHARING"] = "1"
+os.environ['CUDA_VISIBLE_DEVICES'] = "0"
 
 from typing import Optional
 import argparse
@@ -36,14 +36,8 @@ def custom_env_override_defaults(env, parser):
     """
     parser.set_defaults(
         encoder_conv_architecture="minihack",
-        obs_scale=1,
-        
-        gamma=0.999,  
-        learning_rate=0.0001,
-        
-        batch_size=32,
-        num_workers=4, 
-        num_envs_per_worker=2,
+        num_workers=4,
+        num_learners=2,
     )
 
 def parse_args(argv=None, evaluation=False):
