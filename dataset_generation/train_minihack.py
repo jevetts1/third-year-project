@@ -79,6 +79,7 @@ def load_latest_checkpoint(cfg):
     
 def main():
     cfg = parse_args(evaluation=False)
+    print("Working directory:", cfg.train_dir)
     register_custom_components(cfg.env, evaluation=False)
     
     status = run_rl(cfg)

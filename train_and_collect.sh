@@ -1,8 +1,8 @@
 #!/bin/bash
 
-ENV=MiniHack-River-v0
-EXP=river_data
-STEPS=100_000
+ENV=MiniHack-Room-5x5-v0
+EXP=random-room
+STEPS=1000
 EPISODES=100
 
 for i in {1..10}; do
@@ -12,7 +12,6 @@ for i in {1..10}; do
     --env=$ENV \
     --experiment=$EXP \
     --train_for_env_steps=$STEPS \
-    --keep_checkpoints=1 
 
   echo "Iteration $i: data collection"
 

@@ -2,19 +2,28 @@ from utils import setup_free_gpus
 setup_free_gpus()
 
 import os
-os.environ['HF_HOME'] = "/mnt/fast1/je688"
-os.environ['DEFAULT_TRAIN_DIR'] = "/mnt/fast1/je688/train_dir"
+from dotenv import load_dotenv
+load_dotenv()
+WORKING_DIR = os.environ.get("WORKING_DIR")
 
 from llm.llm import LLMAnnotator
+from llm.state_text_encoding import obs2text
 
 if __name__ == "__main__":
     import minihack
     import gymnasium as gym
 
-    env = gym.make("MiniHack-Room-5x5-v0")
-    obs1, _ = env.reset()
-    obs2, _ = env.reset()
-
     llm = LLMAnnotator("allura-forge/Llama-3.3-8B-Instruct")
-    annotated = llm.annotate_pairs([(obs1, obs2)])
-    print(annotated)
+    X, y = llm.generate_preference_dataset(os.path.join(WORKING_DIR, "random-room"), dataset_size=64, task="navigation")
+
+    for obs_pair, pref in zip(X, y):
+        if y == 0:
+            continue
+        
+        print(
+            "STATE 1\n",
+            obs2text(obs_pair[0], encode_map=True, encode_message=False, encode_stats=False),
+            "\n\nSTATE 2\n",
+            obs2text(obs_pair[1], encode_map=True, encode_message=False, encode_stats=False),
+            "\n\nPREFERENCE:", pref
+        )

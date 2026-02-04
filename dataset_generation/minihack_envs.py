@@ -23,6 +23,7 @@ class ObsSavingWrapper(gym.Wrapper):
 
         if done:
             path = os.path.join(self.save_dir, f"{uuid4().hex}.pkl")
+            print("saving path", path)
             with open(path, "wb") as f:
                 pickle.dump(self.episode_obs, f)
         
