@@ -1,3 +1,9 @@
+import pickle
+import os
+import random
+
+from typing import List, Tuple, Dict
+
 STATS_DICT = [
     "x", 
     "y",
@@ -64,17 +70,21 @@ def obs2text(
 
     return final
 
-def obs_diff(obs1, obs2):
+def generate_obs_pairs_from_dir(data_dir, dataset_size=100_000) -> List[Tuple[Dict, Dict]]:
+        obs_data = []
 
-    pass
+        for root, _, files in os.walk(data_dir):
+            for f in files:
+                file_path = os.path.join(root, f)
+                with open(file_path, "rb") as pkl:
+                    obs_data.extend(pickle.load(pkl))
 
+        assert len(obs_data) >= 2, "Not enough data found to annotate."
 
-if __name__ == "__main__":
-    import minihack
-    import gymnasium as gym
+        X = []
 
-    env = gym.make("MiniHack-Room-5x5-v0")
-    obs, _ = env.reset()
-
-    out = obs2text(obs, encode_map=True)
-    print(out)
+        for _ in range(dataset_size):
+            pair = (random.choice(obs_data), random.choice(obs_data))
+            X.append(pair)
+        
+        return X

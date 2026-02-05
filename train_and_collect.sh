@@ -1,8 +1,8 @@
 #!/bin/bash
 
-ENV=MiniHack-Room-5x5-v0
-EXP=random-room
-STEPS=1000
+ENV=MiniHack-River-Narrow-v0
+EXP=river-narrow
+STEPS=100000
 EPISODES=100
 
 for i in {1..10}; do
@@ -11,7 +11,7 @@ for i in {1..10}; do
   python -m dataset_generation.train_minihack \
     --env=$ENV \
     --experiment=$EXP \
-    --train_for_env_steps=$STEPS \
+    --train_for_env_steps=$STEPS
 
   echo "Iteration $i: data collection"
 
@@ -20,5 +20,5 @@ for i in {1..10}; do
     --experiment=$EXP \
     --no_render \
     --max_num_episodes=$EPISODES \
-    --training_iter=$i
+    --training_iter=$((i * STEPS / 1000))k
 done
