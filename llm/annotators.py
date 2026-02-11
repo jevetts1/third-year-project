@@ -11,8 +11,18 @@ from llm.prompts import SYSTEM_PROMPT, STATE_PROMPT, NAV_PROMPT
 from dataset_generation.generate_dataset import obs2text
 
 from typing import List
+from abc import ABC, abstractmethod
 
-class LLMAnnotator:
+class Annotator(ABC):
+    @abstractmethod
+    def generate(self, prompts, system_prompt=None):
+        pass
+    
+    @abstractmethod
+    def annotate_pairs(self, pairs, batch_size, task):
+        pass
+
+class LLMAnnotator(Annotator):
     def __init__(self, model_name, num_gpus=4, seed=0):
         self.llm = LLM(
             model_name, 
@@ -76,3 +86,17 @@ class LLMAnnotator:
             # Collect LLM annotation
             annotations.extend(self.generate(formatted_prompts, system_prompt))
         return annotations
+    
+class RandomAnnotator(Annotator):
+    def __init__(self, **kwargs):
+        pass
+
+    def generate(self, **kwargs):
+        return 
+
+    def annotate_pairs(
+        self, 
+        obs_pairs,
+        **kwargs,
+    ) -> List[int]:
+        return [random.randint(0, 2) for _ in range(len(obs_pairs))]

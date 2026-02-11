@@ -15,13 +15,15 @@ class ObsSavingWrapper(gym.Wrapper):
 
     def reset(self, **kwargs):
         obs, info = self.env.reset(**kwargs)
-        self.episode_obs = [deepcopy(obs)]
+        if any(obs["message"]):
+            self.episode_obs = [deepcopy(obs)]
         return obs, info
 
     def step(self, action):
         obs, reward, done, truncated, info = self.env.step(action)
         
-        if not done:
+        # only collect observations with messages
+        if not done and any(obs["message"]):
             self.episode_obs.append(deepcopy(obs))
 
         else:

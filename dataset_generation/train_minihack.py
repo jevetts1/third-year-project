@@ -20,8 +20,8 @@ from sample_factory.train import run_rl
 import minihack 
 import gymnasium as gym
 
-from rl.custom_encoder import MiniHackEncoder
-from dataset_generation.minihack_envs import ObsSavingWrapper
+from rl.custom_encoders import MiniHackEncoder
+from dataset_generation.data_collection_env import ObsSavingWrapper
 from sample_factory.algo.utils.context import global_model_factory
 from sample_factory.utils.typing import Config, ObsSpace
 

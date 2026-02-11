@@ -42,3 +42,9 @@ def setup_free_gpus(min_memory_threshold_mib=7900):
         raise MemoryError(f"[GPU Setup] No GPUs found with >= {min_memory_threshold_mib} MiB free memory. Aborting.")
         
     return free_gpus
+
+
+class AttrDict(dict):
+    def __init__(self, *args, **kwargs):
+        super(AttrDict, self).__init__(*args, **kwargs)
+        self.__dict__ = self

@@ -1,6 +1,7 @@
 import pickle
 import os
 import random
+import numpy as np
 
 from typing import List, Tuple, Dict
 
@@ -70,21 +71,43 @@ def obs2text(
 
     return final
 
+def transform_blstats(blstats, keys=None):
+    """Convert list of raw blstats into list from specified keys."""
+    if keys is None:
+        keys = STATS_DICT
+    indices = [STATS_DICT.index(key) for key in keys]
+    return np.array([blstats[index] for index in indices])
+
+def transform_message(messages: List[List[int]]):
+    """Convert messages in list of int format to text format in a numpy array."""
+    return np.array(["".join([chr(c) for c in message if c != 0]) for message in messages])
+
 def generate_obs_pairs_from_dir(data_dir, dataset_size=100_000) -> List[Tuple[Dict, Dict]]:
-        obs_data = []
+        transformed_obs_data = []
 
         for root, _, files in os.walk(data_dir):
             for f in files:
                 file_path = os.path.join(root, f)
                 with open(file_path, "rb") as pkl:
-                    obs_data.extend(pickle.load(pkl))
+                    raw_observations = pickle.load(pkl)
+                    transformed = [
+                        {
+                            "stats": transform_blstats(obs["blstats"]), 
+                            "msg_str": transform_message(obs["message"])
+                        }
+                        for obs in raw_observations
+                    ]
+                    transformed_obs_data.extend(transformed)
 
-        assert len(obs_data) >= 2, "Not enough data found to annotate."
+        assert len(transformed_obs_data) >= 2, "Not enough data found to annotate."
 
         X = []
 
         for _ in range(dataset_size):
-            pair = (random.choice(obs_data), random.choice(obs_data))
-            X.append(pair)
+            pair = random.choice(transformed_obs_data), random.choice(transformed_obs_data)
+            X.append({
+                "stats_lists": [pair[0]["stats"], pair[1]["stats"]],
+                "msg_strs": [pair[0]["msg_str"], pair[1]["msg_str"]],
+            })
         
         return X

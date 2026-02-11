@@ -1,7 +1,7 @@
 #!/bin/bash
 
-ENV=MiniHack-River-Narrow-v0
-EXP=river-narrow
+ENV=MiniHack-River-v0
+EXP=river
 STEPS=100000
 EPISODES=100
 
