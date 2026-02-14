@@ -9,6 +9,7 @@ from tqdm import tqdm
 
 from llm.prompts import SYSTEM_PROMPT, STATE_PROMPT, NAV_PROMPT
 from dataset_generation.generate_dataset import obs2text
+from llm.transforms import convert_obs_to_llm_format
 
 from typing import List
 from abc import ABC, abstractmethod
@@ -71,32 +72,50 @@ class LLMAnnotator(Annotator):
             
             if task == "navigation":
                 # For navigation, encode the screen map as well as message and stats
-                encoding_kwargs = {"encode_map": True, "encode_message": True, "encode_stats": True}
                 system_prompt = SYSTEM_PROMPT.format(NAV_PROMPT)
-            else:
-                # Don't encode map for task based challenges
-                encoding_kwargs = {"encode_map": False, "encode_message": True, "encode_stats": True}
 
             # Encode observation pairs into text for LLM prompting
-            obs_texts = [(obs2text(obs1, **encoding_kwargs), (obs2text(obs2, **encoding_kwargs))) for obs1, obs2 in batch]
+            obs_llm_texts = [convert_obs_to_llm_format(pair) for pair in batch]
 
             # Format states into prompt ready for LLM
-            formatted_prompts = [STATE_PROMPT.format(*obs_pair) for obs_pair in obs_texts]
+            formatted_prompts = [STATE_PROMPT.format(*obs_pair) for obs_pair in obs_llm_texts]
 
             # Collect LLM annotation
             annotations.extend(self.generate(formatted_prompts, system_prompt))
         return annotations
     
 class RandomAnnotator(Annotator):
-    def __init__(self, **kwargs):
-        pass
+    def __init__(self, model_name=None, num_gpus=4, seed=0):
+        random.seed(seed)
+        np.random.seed(seed)
 
-    def generate(self, **kwargs):
-        return 
+    @staticmethod
+    def parse_response(response) -> int:
+        return random.randint(0, 2)
+
+    def generate(self, prompts, system_prompt=None):
+        return [random.randint(0, 2) for _ in prompts]
 
     def annotate_pairs(
         self, 
-        obs_pairs,
-        **kwargs,
+        obs_pairs, 
+        batch_size=32,
+        task="navigation",
+        blstats_keys=None
     ) -> List[int]:
-        return [random.randint(0, 2) for _ in range(len(obs_pairs))]
+        annotations = []
+
+        for i in tqdm(range(0, len(obs_pairs) - 1, batch_size), desc="Random pair annotation"):
+            batch = obs_pairs[i:i+batch_size]
+                    
+            system_prompt = None
+            
+            if task == "navigation":
+                system_prompt = SYSTEM_PROMPT.format(NAV_PROMPT)
+
+            obs_llm_texts = [convert_obs_to_llm_format(pair, blstats_keys) for pair in batch]
+
+            formatted_prompts = [STATE_PROMPT.format(*obs_pair) for obs_pair in obs_llm_texts]
+
+            annotations.extend(self.generate(formatted_prompts, system_prompt))
+        return annotations

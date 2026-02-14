@@ -8,6 +8,7 @@ load_dotenv()
 WORKING_DIR = os.environ.get("WORKING_DIR")
 
 import pickle
+import numpy as np
 
 from llm.annotators import LLMAnnotator, RandomAnnotator 
 from dataset_generation.generate_dataset import generate_obs_pairs_from_dir
@@ -16,7 +17,7 @@ def parse_arguments():
     parser = argparse.ArgumentParser(description="Generate and annotate observation pairs.")
     
     parser.add_argument("--model", type=str, default="allura-forge/Llama-3.3-8B-Instruct", help="The LLM model path or identifier to use.")
-    parser.add_argument("--dataset_size", type=int, default=500_000, help="Number of pairs to generate and annotate.")
+    parser.add_argument("--dataset_size", type=int, default=80_000, help="Number of pairs to generate and annotate.")
     parser.add_argument("--batch_size", type=int, default=32, help="Batch size for annotation.")
     parser.add_argument("--task", type=str, default="navigation", help="The specific task context for annotation.")
     parser.add_argument("--data_dir", type=str, default="5x5-room", help="Directory containing the environment data.")
@@ -63,5 +64,5 @@ if __name__ == "__main__":
     with open(os.path.join(save_path, "obs_pairs.pkl"), "wb") as f:
         pickle.dump(X, f)
     
-    with open(os.path.join(save_path, "preferences.pkl"), "wb") as f:
-        pickle.dump(preferences, f)
+    with open(os.path.join(save_path, "preferences.npy"), "wb") as f:
+        np.save(f, np.array(preferences))

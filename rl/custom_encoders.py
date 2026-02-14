@@ -1,5 +1,6 @@
 import torch
 from torch import nn
+import numpy as np
 import gymnasium as gym
 
 from sample_factory.model.encoder import Encoder
@@ -143,7 +144,6 @@ from sentence_transformers import SentenceTransformer
 class RewardEncoder(Encoder):
     def __init__(self, cfg, obs_space):
         super().__init__(cfg)
-        self.encoding_dim = 128
         self.sentence_embedding = SentenceTransformer(cfg.sent_emb_model or 'sentence-transformers/sentence-t5-base')
         self.sent_emb_fn = self.sentence_embedding.encode
         
@@ -153,7 +153,7 @@ class RewardEncoder(Encoder):
             sent_emb_dim = dummy_emb.shape[-1]
 
         # Process a dummy blstats to get dimensions
-        dummy_stats = obs_space["blstats"].sample() if hasattr(obs_space["blstats"], 'sample') else torch.zeros(obs_space["blstats"].shape)
+        dummy_stats = obs_space["blstats"]
         transformed_blstats = transform_blstats(dummy_stats, keys=cfg.blstats_keys)
         stats_dim = transformed_blstats.shape[0]
 
@@ -171,29 +171,29 @@ class RewardEncoder(Encoder):
             nn.ReLU(),
         )
 
+        # size of message head + stats head
         total_concat_size = 128 + 64 
 
-        self.fully_connected = nn.Sequential(
-            nn.Linear(total_concat_size, self.encoding_dim),
+        self.reward_fn = nn.Sequential(
             nn.ReLU(),
-            nn.Linear(self.encoding_dim, self.encoding_dim),
-            nn.ReLU(),
+            nn.Linear(total_concat_size, 1),
         )
 
-    def forward(self, obs_pair_dict):
-        device = next(self.parameters()).device
-        
-        msg_strs = obs_pair_dict["msg_strs"]
-        embedded_messages = self.sent_emb_fn(msg_strs)
-        
-        if not isinstance(embedded_messages, torch.Tensor):
-            embedded_messages = torch.tensor(embedded_messages, device=device)
-        else:
-            embedded_messages = embedded_messages.to(device)
-        
-        msg_out = self.message_mlp_head(embedded_messages)
+        self.to("cuda" if cfg.device == "gpu" else "cpu")
 
-        stats_data = obs_pair_dict["stats_dicts"]
+    def forward(self, obs_pair_dict: list):
+        device = next(self.parameters()).device
+
+        B = len(obs_pair_dict)
+        
+        msg_strs = np.array([obs_pair["msg_strs"] for obs_pair in obs_pair_dict]).reshape(-1)
+        embedded_messages = self.sent_emb_fn(msg_strs) # B x 2 x 768
+        
+        embedded_messages = torch.from_numpy(embedded_messages).to(device)
+        msg_out = self.message_mlp_head(embedded_messages).reshape(B, 2, -1)
+
+
+        stats_data = [obs_pair["stats_lists"] for obs_pair in obs_pair_dict]
         if not isinstance(stats_data, torch.Tensor):
             stats_data = torch.tensor(stats_data, device=device, dtype=torch.float32)
         else:
@@ -201,8 +201,9 @@ class RewardEncoder(Encoder):
 
         stats_out = self.stats_mlp(stats_data)
 
-        x = torch.cat([msg_out, stats_out], dim=1)
-        x = self.fully_connected(x)
+
+        x = torch.cat([msg_out, stats_out], dim=-1)
+        x = self.reward_fn(x)
         
         return x
 
