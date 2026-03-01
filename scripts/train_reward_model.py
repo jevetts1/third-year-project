@@ -16,74 +16,11 @@ WORKING_DIR = os.environ.get("WORKING_DIR", "./")
 import minihack
 import gymnasium as gym
 
-from rl.custom_encoders import RewardEncoder
+from rl.custom_encoders import RewardEncoder, RunningMeanStd
 
 from sample_factory.cfg.arguments import parse_full_cfg, parse_sf_args
 from utils import setup_free_gpus
 setup_free_gpus()
-
-def train_reward(cfg):                                
-    dummy_env = gym.make(cfg.env)
-    dummy_obs, _ = dummy_env.reset()
-
-    reward_model = RewardEncoder(cfg, dummy_obs)
-
-    optimizer = torch.optim.Adam(reward_model.parameters(), lr=cfg.lr)
-    loss_fn = lambda logprobs, target: -(target * logprobs).sum() / logprobs.shape[0]
-
-    # Get annotated data
-    with open(os.path.join(WORKING_DIR, cfg.data_dir, "obs_pairs.pkl"), "rb") as f:
-        obs_pairs = pickle.load(f)
-    
-    with open(os.path.join(WORKING_DIR, cfg.data_dir, "preferences.npy"), "rb") as f:
-        preferences = torch.from_numpy(np.load(f))
-
-    device = "cuda" if cfg.device == "gpu" else "cpu"
-
-    tot_num_iter = 0
-    
-    # Start training
-    for epoch in range(cfg.epochs):
-        train_loss = 0.0
-        train_acc = 0.0
-
-        for i in range(0, len(obs_pairs), cfg.batch_size):
-            # List of tuples of obs_dicts 
-            obs_pair_batch = obs_pairs[i: i+cfg.batch_size]
-            # 1D vector of preferences
-            pref_batch = preferences[i: i+cfg.batch_size]
-
-            rewards = reward_model.forward(obs_pair_batch).squeeze() # BS x 2
-
-            labels = pref_batch.to(device).type(torch.float) # BS
-            labels[torch.where(labels > 1)[0]] = 0.5
-            soft_labels = torch.zeros(len(rewards), 2, device=device)
-
-            soft_labels[:, 1] = labels
-            soft_labels[:, 0] = 1.0 - labels
-
-            predicted_log_probs = nn.functional.log_softmax(rewards, dim=1)
-            loss = loss_fn(predicted_log_probs, soft_labels)
-
-            train_loss += loss.item()
-
-            optimizer.zero_grad()
-            loss.backward()   # Perform back-propagation
-            optimizer.step()  # Update the weights
-
-            reward_argmax = np.argmax(rewards.detach().cpu().numpy(), axis=1)
-            labels = labels.cpu().numpy()
-            train_acc += np.mean(reward_argmax[labels != 0.5] == labels[labels != 0.5])
-            tot_num_iter += 1
-        
-        # TODO save metrics to dict to plot later
-        print(f"==== Epoch {epoch+1} ====\n"
-              f"Iteration {tot_num_iter} "
-              f"Training accuracy: {train_acc:.4f}\n"
-              f"Iteration {tot_num_iter} "
-              f"Train loss: {train_loss:.4f}")
-
-
 
 def add_extra_params(parser):
     parser.set_defaults(
@@ -98,15 +35,172 @@ def add_extra_params(parser):
     return parser
 
 def parse_args(argv=None, evaluation=False):
-    parser, partial_cfg = parse_sf_args(argv=argv, evaluation=evaluation)
+    parser, _ = parse_sf_args(argv=argv, evaluation=evaluation)
     add_extra_params(parser)
     final_cfg = parse_full_cfg(parser, argv)
 
     return final_cfg
 
+def train_reward(cfg):                                
+    dummy_env = gym.make(cfg.env)
+    dummy_obs, _ = dummy_env.reset()
+
+    reward_model = RewardEncoder(cfg, dummy_obs)
+
+    optimizer = torch.optim.Adam(reward_model.parameters(), lr=cfg.lr)
+    loss_fn = lambda logprobs, target: -(target * logprobs).sum() / logprobs.shape[0]
+
+    with open(os.path.join(WORKING_DIR, cfg.data_dir, "obs_pairs.pkl"), "rb") as f:
+        raw_obs_pairs = pickle.load(f)
+    
+    with open(os.path.join(WORKING_DIR, cfg.data_dir, "preferences.npy"), "rb") as f:
+        preferences = torch.from_numpy(np.load(f))
+
+    print(f"Loaded {len(raw_obs_pairs)} obs_pairs and {len(preferences)} preferences.")
+
+    if len(preferences) < len(raw_obs_pairs):
+        print("Found less preferences than observation pairs. Truncating obs_pairs.")
+        raw_obs_pairs = raw_obs_pairs[:len(preferences)]
+
+    valid_mask = (preferences != 3)
+    valid_indices = torch.nonzero(valid_mask).flatten().tolist()
+
+    obs_pairs = [raw_obs_pairs[i] for i in valid_indices]
+    preferences = preferences[valid_mask]
+
+    n_samples = len(obs_pairs)
+    indices = np.random.permutation(n_samples)
+    split_idx = int(n_samples * 0.9)
+    
+    train_idx = indices[:split_idx]
+    test_idx = indices[split_idx:]
+
+    train_obs = [obs_pairs[i] for i in train_idx]
+    test_obs = [obs_pairs[i] for i in test_idx]
+    
+    train_prefs = preferences[train_idx]
+    test_prefs = preferences[test_idx]
+
+    print(f"Training on {len(train_obs)} samples, validating on {len(test_obs)} samples.")
+
+    device = "cuda" if cfg.device == "gpu" else "cpu"
+    reward_model.to(device)
+
+    tot_num_iter = 0
+    
+    for epoch in range(cfg.epochs):
+        reward_model.train()
+        train_loss = 0.0
+        train_acc = 0.0
+        num_train_batches = 0
+        
+        # Training loop
+        for i in range(0, len(train_obs), cfg.batch_size):
+            obs_pair_batch = train_obs[i: i+cfg.batch_size]
+            pref_batch = train_prefs[i: i+cfg.batch_size]
+
+            rewards = reward_model.forward_pair(obs_pair_batch).squeeze(-1)
+            
+            # Convert labels to soft
+            labels = pref_batch.to(device).type(torch.float)
+            labels[torch.where(labels > 1)[0]] = 0.5
+            soft_labels = torch.zeros(len(rewards), 2, device=device)
+
+            soft_labels[:, 1] = labels
+            soft_labels[:, 0] = 1.0 - labels
+
+            predicted_log_probs = nn.functional.log_softmax(rewards, dim=1)
+            loss = loss_fn(predicted_log_probs, soft_labels)
+
+            train_loss += loss.item()
+
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+
+            reward_argmax = np.argmax(rewards.detach().cpu().numpy(), axis=1)
+            np_labels = labels.cpu().numpy()
+            
+            valid_acc_indices = np_labels != 0.5
+            if valid_acc_indices.any():
+                train_acc += np.mean(reward_argmax[valid_acc_indices] == np_labels[valid_acc_indices])
+            
+            tot_num_iter += 1
+            num_train_batches += 1
+        
+        avg_train_loss = train_loss / num_train_batches
+        avg_train_acc = train_acc / num_train_batches if num_train_batches > 0 else 0.0
+
+        # Evaluate model after each epoch
+        reward_model.eval()
+        val_loss = 0.0
+        val_acc = 0.0
+        num_val_batches = 0
+
+        with torch.no_grad():
+            for i in range(0, len(test_obs), cfg.batch_size):
+                obs_pair_batch = test_obs[i: i+cfg.batch_size]
+                pref_batch = test_prefs[i: i+cfg.batch_size]
+
+                rewards = reward_model.forward_pair(obs_pair_batch).squeeze(-1)
+
+                labels = pref_batch.to(device).type(torch.float)
+                labels[torch.where(labels > 1)[0]] = 0.5
+                soft_labels = torch.zeros(len(rewards), 2, device=device)
+
+                soft_labels[:, 1] = labels
+                soft_labels[:, 0] = 1.0 - labels
+
+                predicted_log_probs = nn.functional.log_softmax(rewards, dim=1)
+                loss = loss_fn(predicted_log_probs, soft_labels)
+
+                val_loss += loss.item()
+
+                reward_argmax = np.argmax(rewards.detach().cpu().numpy(), axis=1)
+                np_labels = labels.cpu().numpy()
+                
+                valid_acc_indices = np_labels != 0.5
+                if valid_acc_indices.any():
+                    val_acc += np.mean(reward_argmax[valid_acc_indices] == np_labels[valid_acc_indices])
+                
+                num_val_batches += 1
+
+        avg_val_loss = val_loss / num_val_batches if num_val_batches > 0 else 0.0
+        avg_val_acc = val_acc / num_val_batches if num_val_batches > 0 else 0.0
+
+        print(f"==== Epoch {epoch+1} ====\n"
+              f"Train Loss: {avg_train_loss:.4f} | Train Acc: {avg_train_acc:.4f}\n"
+              f"Val Loss:   {avg_val_loss:.4f} | Val Acc:   {avg_val_acc:.4f}")
+
+    save_path = os.path.join(WORKING_DIR, cfg.data_dir, "reward_model.pth")
+    print(f"Saving trained reward model to: {save_path}")
+    torch.save(reward_model.state_dict(), save_path)
+
+
+def get_rms(cfg, reward_model, all_msgs_input, device):
+    print("Calculating RMS of the reward function...")
+    reward_rms = RunningMeanStd(device)
+    all_msgs_rewards = []
+    dataset_size = len(all_msgs_input['message'])
+    with torch.no_grad():
+        num_iterations = int(dataset_size / cfg.batch_size) + 1
+        for i in range(num_iterations):
+            indices = range(i * cfg.batch_size, min((i+1) * cfg.batch_size, dataset_size) )
+
+            mb = {}
+            mb['message'] = all_msgs_input['message'][indices]
+            mb['diffstats'] = all_msgs_input['diffstats'][indices]
+            result = reward_model(mb)
+
+            rewards = result.rewards # sequence length x BS x 2
+            rewards = rewards.reshape(-1, 1)
+            all_msgs_rewards.append(rewards)
+            reward_rms.update(rewards)
+
+    all_msgs_rewards = torch.vstack(all_msgs_rewards)
+    return reward_rms, all_msgs_rewards.flatten()
 
 def main():
-    """Evaluation entry point."""
     cfg = parse_args()
     train_reward(cfg)
     return

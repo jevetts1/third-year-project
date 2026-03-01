@@ -23,20 +23,33 @@ def parse_arguments():
     parser.add_argument("--data_dir", type=str, default="5x5-room", help="Directory containing the environment data.")
     parser.add_argument("--annotator", type=str, default="llm", choices=["llm", "random"], help="Type of annotator to use (llm or random).")
     parser.add_argument("--save_path", type=str, default=None, help="Directory to save annotated pairs.")
+    parser.add_argument("--blstats_keys", nargs="+", type=str, default=None, help="Keys to use in blstats.")
 
     return parser.parse_args()
 
 if __name__ == "__main__":
-    import minihack
-    import gymnasium as gym
-
+    """python -m scripts.annotate_pairs --data_dir=ultimate-15x15 --blstats_keys hitpoints score level_number"""
     args = parse_arguments()
 
+    # Generate observation pairs from dataset directory
     data_path = os.path.join(WORKING_DIR, args.data_dir)
     print(f"Generating pairs from: {data_path}...")
-    X = generate_obs_pairs_from_dir(data_path, dataset_size=args.dataset_size)
+    X = generate_obs_pairs_from_dir(data_path, dataset_size=args.dataset_size, blstats_keys=args.blstats_keys)
 
-    # Select Annotator
+    # Create path for annotated dataset
+    if args.save_path is not None:
+        save_path = os.path.join(WORKING_DIR, args.save_path)
+    else:
+        save_path = data_path +  "_annotated_" + args.annotator
+
+    # Save obs_pairs
+    if not os.path.exists(save_path):
+        os.makedirs(save_path)
+    
+    with open(os.path.join(save_path, "obs_pairs.pkl"), "wb") as f:
+        pickle.dump(X, f)
+
+    # Select annotator
     if args.annotator == "llm":
         print(f"Using LLM Annotator with model: {args.model}")
         annotator = LLMAnnotator(args.model)
@@ -46,23 +59,13 @@ if __name__ == "__main__":
     else:
         raise ValueError(f"Unknown annotator type: {args.annotator}")
 
-    # Run Annotation
-    print(f"Starting annotation (Task: {args.task}, Batch Size: {args.batch_size})...")
-    preferences = annotator.annotate_pairs(X, batch_size=args.batch_size, task=args.task)
+    print(f"Starting annotation. task={args.task} | dataset size={args.dataset_size} | dir={args.data_dir}")
+    preferences = annotator.annotate_pairs(
+        X, 
+        save_path=save_path,
+        batch_size=args.batch_size, 
+        task=args.task, 
+        blstats_keys=args.blstats_keys
+    )
 
-    if args.save_path is not None:
-        save_path = os.path.join(WORKING_DIR, args.save_path)
-    else:
-        save_path = data_path +  "_annotated_" + args.annotator
     
-    print(f"Annotation complete. Saving to {save_path}...")
-
-    # Save data
-    if not os.path.exists(save_path):
-        os.makedirs(save_path)
-    
-    with open(os.path.join(save_path, "obs_pairs.pkl"), "wb") as f:
-        pickle.dump(X, f)
-    
-    with open(os.path.join(save_path, "preferences.npy"), "wb") as f:
-        np.save(f, np.array(preferences))

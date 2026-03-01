@@ -82,7 +82,7 @@ def transform_message(message: Iterable[int]):
     """Convert message in list of int format to string."""
     return "".join([chr(c) for c in message if c != 0])
 
-def generate_obs_pairs_from_dir(data_dir, dataset_size=80_000) -> List[Tuple[Dict, Dict]]:
+def generate_obs_pairs_from_dir(data_dir, dataset_size=80_000, blstats_keys=None) -> List[Tuple[Dict, Dict]]:
         transformed_obs_data = []
 
         for root, _, files in os.walk(data_dir):
@@ -94,7 +94,7 @@ def generate_obs_pairs_from_dir(data_dir, dataset_size=80_000) -> List[Tuple[Dic
                     raw_observations = pickle.load(pkl)
 
                     transformed = [{
-                        "stats": transform_blstats(obs["blstats"]), 
+                        "stats": transform_blstats(obs["blstats"], keys=blstats_keys), 
                         "msg_str": transform_message(obs["message"])
                     } for obs in raw_observations]
 

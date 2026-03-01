@@ -20,5 +20,6 @@ for i in {1..10}; do
     --experiment=$EXP \
     --no_render \
     --max_num_episodes=$EPISODES \
-    --training_iter=$((i * STEPS / 1000))k
+    --training_iter=$((i * STEPS / 1000))k \
+    --num_workers=4
 done

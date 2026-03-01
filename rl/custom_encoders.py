@@ -6,6 +6,7 @@ import gymnasium as gym
 from sample_factory.model.encoder import Encoder
 
 from dataset_generation.generate_dataset import transform_blstats, transform_message
+from sentence_transformers import SentenceTransformer
 
 class MiniHackEncoder(Encoder):
     def __init__(self, cfg, obs_space):
@@ -137,9 +138,37 @@ class MiniHackEncoder(Encoder):
 
     def get_out_size(self) -> int:
         return self.encoding_dim
+    
 
+class RunningMeanStd(object):
+    # https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance#Parallel_algorithm
+    def __init__(self, device, epsilon=1e-4, shape=()):
+        self.mean = torch.zeros(shape).to(device)
+        self.var = torch.ones(shape).to(device)
+        self.count = epsilon
 
-from sentence_transformers import SentenceTransformer
+    def update(self, x):
+        batch_mean = torch.mean(x, dim=0)
+        batch_var = torch.var(x, dim=0)
+        batch_count = x.shape[0]
+        self.update_from_moments(batch_mean, batch_var, batch_count)
+
+    def update_from_moments(self, batch_mean, batch_var, batch_count):
+        delta = batch_mean - self.mean
+        tot_count = self.count + batch_count
+
+        new_mean = self.mean + delta * batch_count / tot_count
+        m_a = self.var * (self.count)
+        m_b = batch_var * (batch_count)
+        M2 = m_a + m_b + torch.square(delta) * self.count * batch_count / (self.count + batch_count)
+        new_var = M2 / (self.count + batch_count)
+
+        new_count = batch_count + self.count
+
+        self.mean = new_mean
+        self.var = new_var
+        self.count = new_count
+
 
 class RewardEncoder(Encoder):
     def __init__(self, cfg, obs_space):
@@ -147,12 +176,10 @@ class RewardEncoder(Encoder):
         self.sentence_embedding = SentenceTransformer(cfg.sent_emb_model or 'sentence-transformers/sentence-t5-base')
         self.sent_emb_fn = self.sentence_embedding.encode
         
-        # Run a dummy encoding to get dimensions
         with torch.no_grad():
             dummy_emb = self.sent_emb_fn(["test"])
             sent_emb_dim = dummy_emb.shape[-1]
 
-        # Process a dummy blstats to get dimensions
         dummy_stats = obs_space["blstats"]
         transformed_blstats = transform_blstats(dummy_stats, keys=cfg.blstats_keys)
         stats_dim = transformed_blstats.shape[0]
@@ -171,7 +198,6 @@ class RewardEncoder(Encoder):
             nn.ReLU(),
         )
 
-        # size of message head + stats head
         total_concat_size = 128 + 64 
 
         self.reward_fn = nn.Sequential(
@@ -179,33 +205,42 @@ class RewardEncoder(Encoder):
             nn.Linear(total_concat_size, 1),
         )
 
-        self.to("cuda" if cfg.device == "gpu" else "cpu")
-
-    def forward(self, obs_pair_dict: list):
-        device = next(self.parameters()).device
-
-        B = len(obs_pair_dict)
         
-        msg_strs = np.array([obs_pair["msg_strs"] for obs_pair in obs_pair_dict]).reshape(-1)
-        embedded_messages = self.sent_emb_fn(msg_strs) # B x 2 x 768
+        self.device = "cuda" if cfg.device == "gpu" else "cpu"
+        self.to(self.device)
+
+    def forward(self, obs_dict):
+
+        msg_strs = np.array(obs_dict["msg_strs"])
+        stats_data = np.array(obs_dict["stats_lists"])
         
-        embedded_messages = torch.from_numpy(embedded_messages).to(device)
-        msg_out = self.message_mlp_head(embedded_messages).reshape(B, 2, -1)
+        embedded_messages = self.sent_emb_fn(msg_strs)
+        
+        embedded_messages = torch.from_numpy(embedded_messages).to(device=self.device)
+        msg_out = self.message_mlp_head(embedded_messages)
 
-
-        stats_data = [obs_pair["stats_lists"] for obs_pair in obs_pair_dict]
-        if not isinstance(stats_data, torch.Tensor):
-            stats_data = torch.tensor(stats_data, device=device, dtype=torch.float32)
-        else:
-            stats_data = stats_data.to(device, dtype=torch.float32)
-
+        stats_data = torch.from_numpy(stats_data).to(device=self.device, dtype=torch.float)
         stats_out = self.stats_mlp(stats_data)
-
 
         x = torch.cat([msg_out, stats_out], dim=-1)
         x = self.reward_fn(x)
         
         return x
+
+    def forward_pair(self, obs_pair_dict: list):
+        B = len(obs_pair_dict)
+        
+        msg_strs = np.array([obs_pair["msg_strs"] for obs_pair in obs_pair_dict]).reshape(-1)
+        stats_data = np.array([obs_pair["stats_lists"] for obs_pair in obs_pair_dict]).reshape(B * 2, -1)
+        
+        obs_dict = {
+            "msg_strs": msg_strs,
+            "stats_lists": stats_data
+        }
+
+        x = self.forward(obs_dict)
+        
+        return x.reshape(B, 2, -1)
 
     def get_out_size(self) -> int:
         return self.encoding_dim
