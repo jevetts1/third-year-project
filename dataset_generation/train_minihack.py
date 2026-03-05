@@ -32,20 +32,6 @@ def make_minihack_encoder(cfg: Config, obs_space: ObsSpace):
 def make_minihack_env(full_env_name: str, cfg: Config, env_config, render_mode: Optional[str] = None, evaluation: bool = False):
     env = gym.make(full_env_name, render_mode=render_mode)
 
-    if cfg.use_reward_model:
-        if not cfg.reward_model_path:
-            log.warning("use_reward_model is True but no reward_model_path provided! Intrinsic rewards may fail.")
-
-        full_model_path = os.path.join(WORKING_DIR, cfg.reward_model_path)
-        
-        log.info(f"Wrapping env with IntrinsicRewardWrapper. Path: {full_model_path}")
-        env = IntrinsicRewardWrapper(env, 
-                                     model_path=full_model_path, 
-                                     int_coeff=cfg.intrinsic_reward_coeff, 
-                                     ext_coeff=cfg.extrinsic_reward_coeff, 
-                                     cfg=cfg,
-                                     blstats_keys=cfg.blstats_keys)
-
     if evaluation:
         save_dir = os.path.join(WORKING_DIR, cfg.experiment)
         env = ObsSavingWrapper(env, save_dir=save_dir, training_iter=cfg.training_iter)
@@ -58,10 +44,13 @@ def register_custom_components(env_name, evaluation=False):
     register_env(env_name, partial_minihack_env)
 
 def add_extra_params(parser):
-    parser.add_argument("--use_reward_model", action="store_true", help="If set, uses a trained reward model to provide intrinsic rewards.")
-    parser.add_argument("--reward_model_path", type=str, default=None, help="Path to the .pth file containing the trained reward model weights.")
-    parser.add_argument("--intrinsic_reward_coeff", type=float, default=0.1, help="Coefficient for the intrinsic reward signal.")
-    parser.add_argument("--extrinsic_reward_coeff", type=float, default=1.0, help="Coefficient for the extrinsic (environment) reward signal.")
+    # Reward model args
+    parser.add_argument("--use_reward_model", action="store_true")
+    parser.add_argument("--reward_model_path", type=str)
+    parser.add_argument("--extrinsic_reward", type=float, default=0.0)
+    parser.add_argument("--intrinsic_reward", type=float, default=0.1)
+    parser.add_argument("--eps_threshold_quantile", type=float, default=0.5)
+    # Other args
     parser.add_argument("--training_iter", type=str, default="0", help="Current training iteration for saving files.")
     parser.add_argument("--blstats_keys", nargs="+", type=str, default=None, help="Keys to use in blstats processing.")
     parser.add_argument("--sent_emb_model", type=str, default="sentence-transformers/sentence-t5-base", help="Name of sentence embedding model.")

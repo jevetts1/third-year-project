@@ -7,9 +7,9 @@ from torch import nn
 import torch.nn.functional as F
 from torch.optim import Adam
 import numpy as np
+import pandas as pd
 from typing import List, Dict, Tuple
 from dotenv import load_dotenv
-
 load_dotenv()
 WORKING_DIR = os.environ.get("WORKING_DIR", "./")
 
@@ -20,7 +20,7 @@ from rl.custom_encoders import RewardEncoder, RunningMeanStd
 
 from sample_factory.cfg.arguments import parse_full_cfg, parse_sf_args
 from utils import setup_free_gpus
-setup_free_gpus()
+
 
 def add_extra_params(parser):
     parser.set_defaults(
@@ -40,6 +40,34 @@ def parse_args(argv=None, evaluation=False):
     final_cfg = parse_full_cfg(parser, argv)
 
     return final_cfg
+
+def collect_train_norm_quantiles(cfg, reward_model, obs_pairs):
+    reward_model.eval()
+    rewards = []
+
+    with torch.no_grad():
+        for i in range(0, len(obs_pairs), cfg.batch_size):
+            batch = obs_pairs[i:i+cfg.batch_size]
+            
+            # forward_pair outputs shape [B, 2, 1]. view(-1) flattens it into a 1D list of scores
+            batch_rewards = reward_model.forward_pair(batch).view(-1)
+            rewards.append(batch_rewards)
+
+    rewards = torch.cat(rewards)
+
+    quantiles = np.arange(0.05, 1.00, 0.05)
+    quantiles = np.round(quantiles, 2)
+    
+    reward_quantiles = []
+    for q in quantiles:
+        reward_quantiles.append(torch.quantile(rewards.float(), q).item())
+
+    df = pd.DataFrame([reward_quantiles], columns=quantiles)
+    
+    csv_path = os.path.join(WORKING_DIR, cfg.data_dir, "train_norm_quantiles.csv")
+    df.to_csv(csv_path, index=False)
+    
+    print(f"Saved reward quantiles to: {csv_path}")
 
 def train_reward(cfg):                                
     dummy_env = gym.make(cfg.env)
@@ -176,6 +204,8 @@ def train_reward(cfg):
     print(f"Saving trained reward model to: {save_path}")
     torch.save(reward_model.state_dict(), save_path)
 
+    collect_train_norm_quantiles(cfg, reward_model, obs_pairs)
+
 
 def get_rms(cfg, reward_model, all_msgs_input, device):
     print("Calculating RMS of the reward function...")
@@ -200,11 +230,15 @@ def get_rms(cfg, reward_model, all_msgs_input, device):
     all_msgs_rewards = torch.vstack(all_msgs_rewards)
     return reward_rms, all_msgs_rewards.flatten()
 
+
 def main():
+    setup_free_gpus()
+
     cfg = parse_args()
     train_reward(cfg)
     return
 
 
 if __name__ == '__main__':
+    """python -m scripts.train_reward_model --data_dir=ultimate-15x15_annotated_llm --env=MiniHack-Room-Ultimate-15x15-v0 --blstats_keys hitpoints score level_number"""
     sys.exit(main())

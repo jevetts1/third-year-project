@@ -228,6 +228,9 @@ class RewardEncoder(Encoder):
         return x
 
     def forward_pair(self, obs_pair_dict: list):
+        """
+        For pair preferences, pass two observations. For batched, pass `batch_size` observations.
+        """
         B = len(obs_pair_dict)
         
         msg_strs = np.array([obs_pair["msg_strs"] for obs_pair in obs_pair_dict]).reshape(-1)

@@ -2,6 +2,7 @@ import pickle
 import os
 import random
 import numpy as np
+from tqdm import tqdm
 
 from typing import List, Tuple, Dict, Iterable
 
@@ -82,33 +83,38 @@ def transform_message(message: Iterable[int]):
     """Convert message in list of int format to string."""
     return "".join([chr(c) for c in message if c != 0])
 
-def generate_obs_pairs_from_dir(data_dir, dataset_size=80_000, blstats_keys=None) -> List[Tuple[Dict, Dict]]:
-        transformed_obs_data = []
+def generate_obs_pairs_from_dir(data_dir, dataset_size=80_000, blstats_keys=None) -> List[Dict]:
+    raw_obs_pool = []
 
-        for root, _, files in os.walk(data_dir):
-            for f in files:
-                file_path = os.path.join(root, f)
+    for root, _, files in os.walk(data_dir):
+        for f in files:
+            file_path = os.path.join(root, f)
 
-                # Open saved observations from data collection stage
-                with open(file_path, "rb") as pkl:
-                    raw_observations = pickle.load(pkl)
+            # Open saved observations from data collection stage
+            with open(file_path, "rb") as pkl:
+                raw_observations = pickle.load(pkl)
+                raw_obs_pool.extend(raw_observations)
 
-                    transformed = [{
-                        "stats": transform_blstats(obs["blstats"], keys=blstats_keys), 
-                        "msg_str": transform_message(obs["message"])
-                    } for obs in raw_observations]
+    assert len(raw_obs_pool) >= 2, "Not enough data found to annotate."
 
-                    transformed_obs_data.extend(transformed)
+    pairs = []
 
-        assert len(transformed_obs_data) >= 2, "Not enough data found to annotate."
-
-        pairs = []
-
-        for _ in range(dataset_size):
-            pair = random.choice(transformed_obs_data), random.choice(transformed_obs_data)
-            pairs.append({
-                "stats_lists": [pair[0]["stats"], pair[1]["stats"]],
-                "msg_strs": [pair[0]["msg_str"], pair[1]["msg_str"]],
-            })
+    for _ in tqdm(range(dataset_size), desc="Generating pairs"):
         
-        return pairs
+        # Randomly select two raw observations
+        obs_1 = random.choice(raw_obs_pool)
+        obs_2 = random.choice(raw_obs_pool)
+        
+        # Apply the transformations on the fly
+        pairs.append({
+            "stats_lists": [
+                transform_blstats(obs_1["blstats"], keys=blstats_keys), 
+                transform_blstats(obs_2["blstats"], keys=blstats_keys)
+            ],
+            "msg_strs": [
+                transform_message(obs_1["message"]), 
+                transform_message(obs_2["message"])
+            ],
+        })
+    
+    return pairs
