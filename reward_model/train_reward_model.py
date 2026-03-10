@@ -16,7 +16,7 @@ WORKING_DIR = os.environ.get("WORKING_DIR", "./")
 import minihack
 import gymnasium as gym
 
-from rl.custom_encoders import RewardEncoder, RunningMeanStd
+from reward_model.custom_encoders import RewardEncoder, RunningMeanStd
 
 from sample_factory.cfg.arguments import parse_full_cfg, parse_sf_args
 from utils import setup_free_gpus
@@ -105,6 +105,8 @@ def train_reward(cfg):
 
     train_obs = [obs_pairs[i] for i in train_idx]
     test_obs = [obs_pairs[i] for i in test_idx]
+
+    print(train_obs[0])
     
     train_prefs = preferences[train_idx]
     test_prefs = preferences[test_idx]
@@ -202,6 +204,7 @@ def train_reward(cfg):
 
     save_path = os.path.join(WORKING_DIR, cfg.data_dir, "reward_model.pth")
     print(f"Saving trained reward model to: {save_path}")
+    print(reward_model.state_dict().keys())
     torch.save(reward_model.state_dict(), save_path)
 
     collect_train_norm_quantiles(cfg, reward_model, obs_pairs)

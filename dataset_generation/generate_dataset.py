@@ -100,12 +100,9 @@ def generate_obs_pairs_from_dir(data_dir, dataset_size=80_000, blstats_keys=None
     pairs = []
 
     for _ in tqdm(range(dataset_size), desc="Generating pairs"):
-        
-        # Randomly select two raw observations
         obs_1 = random.choice(raw_obs_pool)
         obs_2 = random.choice(raw_obs_pool)
         
-        # Apply the transformations on the fly
         pairs.append({
             "stats_lists": [
                 transform_blstats(obs_1["blstats"], keys=blstats_keys), 

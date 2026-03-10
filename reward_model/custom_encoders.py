@@ -174,13 +174,15 @@ class RewardEncoder(Encoder):
     def __init__(self, cfg, obs_space):
         super().__init__(cfg)
         self.sentence_embedding = SentenceTransformer(cfg.sent_emb_model or 'sentence-transformers/sentence-t5-base')
+        for param in self.sentence_embedding.parameters():
+            param.requires_grad = False
         self.sent_emb_fn = self.sentence_embedding.encode
         
         with torch.no_grad():
             dummy_emb = self.sent_emb_fn(["test"])
             sent_emb_dim = dummy_emb.shape[-1]
 
-        dummy_stats = obs_space["blstats"]
+        dummy_stats = np.zeros(obs_space["blstats"].shape)
         transformed_blstats = transform_blstats(dummy_stats, keys=cfg.blstats_keys)
         stats_dim = transformed_blstats.shape[0]
 
@@ -208,6 +210,10 @@ class RewardEncoder(Encoder):
         
         self.device = "cuda" if cfg.device == "gpu" else "cpu"
         self.to(self.device)
+
+    def load_state_dict(self, state_dict, strict=False):
+        # strict=False allows us to load the model even though sentence_embedding parameters are "missing" from the file
+        return super().load_state_dict(state_dict, strict=False)
 
     def forward(self, obs_dict):
 
@@ -245,5 +251,39 @@ class RewardEncoder(Encoder):
         
         return x.reshape(B, 2, -1)
 
+    def forward_batch_time(self, obs_dict):
+        """
+        Takes obs_dict, which is a dict of str: np arrays.
+        Arrays are of shape [B, T+1, ...]
+        We ignore the first time step T in each batch to calculate reward.
+        """
+        messages = obs_dict["message"].detach().cpu().numpy()[:, 1:, ...]
+        blstats = obs_dict["blstats"].detach().cpu().numpy()[:, 1:, ...]
+        
+        leading_dims = messages.shape[:-1]
+        
+        messages_flat = messages.reshape(-1, messages.shape[-1])
+        blstats_flat = blstats.reshape(-1, blstats.shape[-1])
+        
+        N = messages_flat.shape[0]
+        
+        msg_strs = []
+        stats_lists = []
+
+        for i in range(N):
+            msg_strs.append(transform_message(messages_flat[i]))
+            stats_lists.append(transform_blstats(blstats_flat[i], keys=self.cfg.blstats_keys))
+            
+        transformed_dict = {
+            "msg_strs": msg_strs,
+            "stats_lists": stats_lists
+        }
+        
+        rewards_flat = self.forward(transformed_dict)
+        
+        rewards = rewards_flat.view(*leading_dims)
+        
+        return rewards
+    
     def get_out_size(self) -> int:
         return self.encoding_dim

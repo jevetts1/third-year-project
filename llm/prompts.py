@@ -32,9 +32,16 @@ RIVER_PROMPT = (
 )
 
 ULTIMATE_PROMPT = (
-    "The goal is to find the exit in the room. This will "
-    "require not dying and exploring the room to find the "
-    "exit. "
+    "The goal is to find the exit (a downward staircase) in a dark 15x15 room. "
+    "To achieve this, the agent must systematically explore the unlit room, survive or defeat hostile monsters, "
+    "and avoid hidden teleportation traps that disrupt exploration. "
+    "You will be provided with two game states, each consisting of a 'message' (the in-game text log) "
+    "and 'blstats' (bottom-line statistics, which includes the agent's current HP). "
+    "Your objective is to determine which of the two states is more conducive to completing the task. "
+    "When evaluating, prioritize the following criteria: "
+    "1. Survival: States with higher HP in the blstats are better. Messages indicating successful combat are good, while messages about taking damage are bad. "
+    "2. Goal Discovery: Messages indicating the agent has found or is standing on the stairs are the highest value. "
+    "3. Spatial Stability: Messages indicating the agent stepped on a teleport trap are negative, as this disorients the agent and resets exploration progress. "
 )
 
 STATE_PROMPT = """\

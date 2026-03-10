@@ -257,26 +257,26 @@ class Learner(Configurable):
         # Reward model additions
 
         if self.cfg.use_reward_model:
-            from preference.reward_model import RewardEncoder
+            from reward_model.custom_encoders import RewardEncoder
 
             self.reward_model = RewardEncoder(self.cfg, self.env_info.obs_space)
 
-            with open(os.path.join(self.cfg.reward_model_path, "reward_model.pth"), "rb") as f:
+            with open(os.path.join(os.environ.get("WORKING_DIR"), self.cfg.reward_model_path, "reward_model.pth"), "rb") as f:
                 self.reward_model.load_state_dict(torch.load(f, weights_only=True))
             
             self.reward_model.eval()
 
             # Open reward quantiles csv from same directory as reward model
-            train_quantiles = pd.read_csv(os.path.join(self.cfg.reward_model_path, "tran_norm_quantiles.csv"))
+            train_quantiles = pd.read_csv(os.path.join(os.environ.get("WORKING_DIR"), self.cfg.reward_model_path, "train_norm_quantiles.csv"))
 
             if float(self.cfg.eps_threshold_quantile) != 0.0:
                 # Headers are quantiles (0.05, 0.1, ..., 0.95)
-                headers = np.array(train_quantiles[0]).astype(float)
+                headers = np.arange(0.05, 1.0, 0.05)
                 target = float(self.cfg.eps_threshold_quantile)
                 
                 # Get quantile that is closest to input quantile
                 quantile_index = np.argmin(np.abs(headers - target))
-                self.rew_eps_threshold = float(train_quantiles[-1][quantile_index])
+                self.rew_eps_threshold = float(train_quantiles.iloc[-1].values[quantile_index])
             else:
                 self.rew_eps_threshold = -1000
 
@@ -988,8 +988,8 @@ class Learner(Configurable):
 
             # Calculate intrinsic reward using reward model
             if self.cfg.use_reward_model:
-                intrinsic_rewards = self.reward_model.forward(buff["obs"])
-                intrinsic_rewards = (intrinsic_rewards > self.self.rew_eps_threshold) * intrinsic_rewards
+                intrinsic_rewards = self.reward_model.forward_batch_time(buff["obs"])
+                intrinsic_rewards = (intrinsic_rewards > self.rew_eps_threshold) * intrinsic_rewards
 
                 buff["rewards"] = (self.cfg.extrinsic_reward * buff["rewards"]) + (self.cfg.intrinsic_reward * intrinsic_rewards)
 

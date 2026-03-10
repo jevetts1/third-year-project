@@ -11,14 +11,14 @@ import pickle
 import numpy as np
 
 from llm.annotators import LLMAnnotator, RandomAnnotator 
-from llm.llms import LocalLLM, OpenAILLM, GoogleLLM  # Import the new LLM abstractions
+from llm.llms import LocalLLM, OpenAILLM 
 from dataset_generation.generate_dataset import generate_obs_pairs_from_dir
 
 def parse_arguments():
     parser = argparse.ArgumentParser(description="Generate and annotate observation pairs.")
     
     parser.add_argument("--model", type=str, default="allura-forge/Llama-3.3-8B-Instruct", help="The LLM model path or identifier to use.")
-    parser.add_argument("--llm_provider", type=str, default="local", choices=["local", "openai", "google"], help="Whether to run the LLM locally or via an API.")
+    parser.add_argument("--llm_provider", type=str, default="local", choices=["local", "openai", "deepseek"], help="Whether to run the LLM locally or via an API.")
     parser.add_argument("--dataset_size", type=int, default=80_000, help="Number of pairs to generate and annotate.")
     parser.add_argument("--batch_size", type=int, default=32, help="Batch size for annotation (or concurrent requests for API).")
     parser.add_argument("--task", type=str, default="navigation", help="The specific task context for annotation.")
@@ -35,37 +35,37 @@ if __name__ == "__main__":
     """
     args = parse_arguments()
 
-    # Generate observation pairs from dataset directory
     data_path = os.path.join(WORKING_DIR, args.data_dir)
-    print(f"Generating pairs from: {data_path}...")
-    X = generate_obs_pairs_from_dir(data_path, dataset_size=args.dataset_size, blstats_keys=args.blstats_keys)
 
-    # Create path for annotated dataset
     if args.save_path is not None:
         save_path = os.path.join(WORKING_DIR, args.save_path)
     else:
-        save_path = data_path +  "_annotated_" + args.annotator
+        save_path = data_path + "_annotated_" + args.annotator
 
-    # Save obs_pairs
-    if not os.path.exists(save_path):
-        os.makedirs(save_path)
-    
-    with open(os.path.join(save_path, "obs_pairs.pkl"), "wb") as f:
-        pickle.dump(X, f)
+    obs_pairs_file = os.path.join(save_path, "obs_pairs.pkl")
 
-    # Select annotator
+    # Load existing pairs to bypass regeneration, or generate and cache them if not present.
+    if os.path.exists(obs_pairs_file):
+        print(f"Found existing observation pairs at {obs_pairs_file}. Loading...")
+        with open(obs_pairs_file, "rb") as f:
+            X = pickle.load(f)
+    else:
+        print(f"Generating pairs from: {data_path}...")
+        X = generate_obs_pairs_from_dir(data_path, dataset_size=args.dataset_size, blstats_keys=args.blstats_keys)
+        
+        os.makedirs(save_path, exist_ok=True)
+        with open(obs_pairs_file, "wb") as f:
+            pickle.dump(X, f)
+
     if args.annotator == "llm":
         print(f"Using LLM Annotator with model: {args.model} via provider: {args.llm_provider}")
         
-        # Instantiate the correct LLM backend based on user argument
         if args.llm_provider == "local":
             llm_backend = LocalLLM(model_name=args.model)
         elif args.llm_provider == "openai":
-            # Using batch_size to control the max concurrent workers for the API
             llm_backend = OpenAILLM(model_name=args.model, max_workers=args.batch_size)
-        elif args.llm_provider == "google":
-            # Using batch_size to control concurrent requests for Google's API
-            llm_backend = GoogleLLM(model_name=args.model, max_workers=args.batch_size)
+        elif args.llm_provider == "deepseek":
+            llm_backend = OpenAILLM(model_name=args.model, max_workers=args.batch_size, base_url="https://api.deepseek.com", api_key=os.environ.get("DEEPSEEK_API_KEY"))
         else:
             raise ValueError(f"Unknown LLM provider: {args.llm_provider}")
             
@@ -77,7 +77,7 @@ if __name__ == "__main__":
     else:
         raise ValueError(f"Unknown annotator type: {args.annotator}")
 
-    print(f"Starting annotation. task={args.task} | dataset size={args.dataset_size} | dir={args.data_dir}")
+    print(f"Starting annotation. task={args.task} | dataset size={len(X)} | dir={args.data_dir}")
     preferences = annotator.annotate_pairs(
         X, 
         save_path=save_path,

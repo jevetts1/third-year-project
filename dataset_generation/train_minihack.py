@@ -15,16 +15,14 @@ from sample_factory.algo.utils.context import global_model_factory
 from sample_factory.utils.typing import Config, ObsSpace
 from sample_factory.utils.utils import log
 
-from rl.custom_encoders import MiniHackEncoder
-from rl.motif_environment import IntrinsicRewardWrapper
+from reward_model.custom_encoders import MiniHackEncoder
 from dataset_generation.data_collection_env import ObsSavingWrapper
 from utils import setup_free_gpus
 
 load_dotenv()
 WORKING_DIR = os.environ.get("WORKING_DIR", "./")
-setup_free_gpus()
 
-# python -m dataset_generation.train_minihack --env=MiniHack-Room-Ultimate-15x15-v0 --experiment=ultimate-with-reward --train_for_env_steps=1000000 --use_reward_model --reward_model_path=ultimate-15x15_annotated_llm/reward_model.pth --blstats_keys hitpoints score level_number
+# python -m dataset_generation.train_minihack --env=MiniHack-Room-Ultimate-15x15-v0 --experiment=ultimate-with-reward --train_for_env_steps=1000000 --use_reward_model --reward_model_path=ultimate-15x15_annotated_llm --blstats_keys hitpoints score level_number
 
 def make_minihack_encoder(cfg: Config, obs_space: ObsSpace):
     return MiniHackEncoder(cfg, obs_space)
@@ -67,6 +65,7 @@ def parse_args(argv=None, evaluation=False):
     return final_cfg
 
 def main():
+    setup_free_gpus()
     cfg = parse_args(evaluation=False)
     print(f"Working directory: {cfg.train_dir}")
     print(f"Environment: {cfg.env}")
