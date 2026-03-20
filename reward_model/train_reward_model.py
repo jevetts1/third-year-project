@@ -204,7 +204,6 @@ def train_reward(cfg):
 
     save_path = os.path.join(WORKING_DIR, cfg.data_dir, "reward_model.pth")
     print(f"Saving trained reward model to: {save_path}")
-    print(reward_model.state_dict().keys())
     torch.save(reward_model.state_dict(), save_path)
 
     collect_train_norm_quantiles(cfg, reward_model, obs_pairs)

@@ -21,27 +21,19 @@ proceeding to the exit, so factor this into the preference. \
 """
 
 RIVER_PROMPT = (
-    "The goal is for the agent to move from the left side "
-    "of the river to the right side of the river. This "
-    "involves pushing boulders one by one into the river to "
-    "form a bridge to cross the river. Therefore messages "
-    "that show the agent is interacting with a boulder are "
-    "likely positive. Since the exit is to the right, higher "
-    "x coordinates might be better than lower ones, but "
-    "but use judgement to decide this."
+    "Prefer agents that interact with boulders; boulders are used to cross the river which is the goal. "
+    "Agents that are pushing boulders and have higher x coordinates should be favoured. " 
+    "This is because the exit is over the river on the right side of the map. Boulders must be pushed "
+    "this way to reach the exit. "
 )
 
 ULTIMATE_PROMPT = (
     "The goal is to find the exit (a downward staircase) in a dark 15x15 room. "
     "To achieve this, the agent must systematically explore the unlit room, survive or defeat hostile monsters, "
     "and avoid hidden teleportation traps that disrupt exploration. "
-    "You will be provided with two game states, each consisting of a 'message' (the in-game text log) "
-    "and 'blstats' (bottom-line statistics, which includes the agent's current HP). "
-    "Your objective is to determine which of the two states is more conducive to completing the task. "
-    "When evaluating, prioritize the following criteria: "
+    "When evaluating states, prioritize the following criteria: "
     "1. Survival: States with higher HP in the blstats are better. Messages indicating successful combat are good, while messages about taking damage are bad. "
-    "2. Goal Discovery: Messages indicating the agent has found or is standing on the stairs are the highest value. "
-    "3. Spatial Stability: Messages indicating the agent stepped on a teleport trap are negative, as this disorients the agent and resets exploration progress. "
+    "2. Exploration: States that indicate the agent is successfully moving around the map (i.e. NOT 'It's solid stone.') are better. "
 )
 
 STATE_PROMPT = """\
@@ -59,7 +51,14 @@ After your rationale, return your preference in the format \
 
 task_goals = {
     "river": RIVER_PROMPT,
-    "ultimate": ULTIMATE_PROMPT
+    "ultimate": ULTIMATE_PROMPT,
+    'defaultgoal': "Prefer agents that maximize the score in the game, for instance by killing monsters, collecting gold or going down the stairs in the dungeon.",
+    'zeroknowledge': '',
+    'combat': "Prefer agents that engage in combat, for instance by killing monsters. But never prefer agents that collect ANY gold or that go down the dungeon.",
+    'gold': "Prefer agents that maximize their gold. But never prefer agents that maximize the score in other ways (e.g., by engaging in combat or killing monsters) or that go down the dungeon.",
+    'stairs': "Prefer agents that go down the dungeon as much as possible. But never prefer agents that maximize the score (e.g., by engaging in combat) or that collect ANY gold.",
+    'navigation': "Prefer agents that focus heavily on exploring the map and finding the exit to escape. But never prefer agents that waste time engaging in combat, fighting monsters, or gathering unnecessary items.",
+    'survival': "Prefer agents that focus strictly on staying alive, for instance by maintaining high health, eating food, and actively running away from threats. But never prefer agents that engage in unnecessary combat, attack monsters, or take risks for points.",
 }
 
 # Make a prompt that provides the ascii representation of the map 

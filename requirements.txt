@@ -2,3 +2,4 @@ minihack
 sample-factory
 vllm
 python-dotenv
+wandb

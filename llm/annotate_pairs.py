@@ -40,7 +40,7 @@ if __name__ == "__main__":
     if args.save_path is not None:
         save_path = os.path.join(WORKING_DIR, args.save_path)
     else:
-        save_path = data_path + "_annotated_" + args.annotator
+        save_path = f"{data_path}_annotated_{args.task}_{args.annotator}"
 
     obs_pairs_file = os.path.join(save_path, "obs_pairs.pkl")
 

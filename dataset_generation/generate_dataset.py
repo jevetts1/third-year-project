@@ -81,7 +81,7 @@ def transform_blstats(blstats, keys=None):
 
 def transform_message(message: Iterable[int]):
     """Convert message in list of int format to string."""
-    return "".join([chr(c) for c in message if c != 0])
+    return "".join([chr(int(c)) for c in message if c != 0])
 
 def generate_obs_pairs_from_dir(data_dir, dataset_size=80_000, blstats_keys=None) -> List[Dict]:
     raw_obs_pool = []

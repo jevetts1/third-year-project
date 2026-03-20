@@ -254,36 +254,28 @@ class RewardEncoder(Encoder):
     def forward_batch_time(self, obs_dict):
         """
         Takes obs_dict, which is a dict of str: np arrays.
-        Arrays are of shape [B, T+1, ...]
-        We ignore the first time step T in each batch to calculate reward.
         """
-        messages = obs_dict["message"].detach().cpu().numpy()[:, 1:, ...]
-        blstats = obs_dict["blstats"].detach().cpu().numpy()[:, 1:, ...]
+        messages = obs_dict["message"].detach().cpu().numpy()
+        blstats = obs_dict["blstats"].detach().cpu().numpy()
         
-        leading_dims = messages.shape[:-1]
-        
-        messages_flat = messages.reshape(-1, messages.shape[-1])
-        blstats_flat = blstats.reshape(-1, blstats.shape[-1])
-        
-        N = messages_flat.shape[0]
-        
+        B = messages.shape[0]
+
         msg_strs = []
         stats_lists = []
 
-        for i in range(N):
-            msg_strs.append(transform_message(messages_flat[i]))
-            stats_lists.append(transform_blstats(blstats_flat[i], keys=self.cfg.blstats_keys))
+        for i in range(B):
+            msg_strs.append(transform_message(messages[i]))
+            stats_lists.append(transform_blstats(blstats[i], keys=self.cfg.blstats_keys))
             
         transformed_dict = {
             "msg_strs": msg_strs,
             "stats_lists": stats_lists
         }
-        
-        rewards_flat = self.forward(transformed_dict)
-        
-        rewards = rewards_flat.view(*leading_dims)
-        
-        return rewards
+         
+        return self.forward(transformed_dict)
+
+    def normalize_obs(obs):
+        return obs
     
     def get_out_size(self) -> int:
         return self.encoding_dim

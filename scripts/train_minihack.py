@@ -16,7 +16,7 @@ from sample_factory.utils.typing import Config, ObsSpace
 from sample_factory.utils.utils import log
 
 from reward_model.custom_encoders import MiniHackEncoder
-from dataset_generation.data_collection_env import ObsSavingWrapper
+from dataset_generation.custom_envs import ObsSavingWrapper, EpisodicStatsWrapper
 from utils import setup_free_gpus
 
 load_dotenv()
@@ -33,6 +33,9 @@ def make_minihack_env(full_env_name: str, cfg: Config, env_config, render_mode: 
     if evaluation:
         save_dir = os.path.join(WORKING_DIR, cfg.experiment)
         env = ObsSavingWrapper(env, save_dir=save_dir, training_iter=cfg.training_iter)
+
+    else:
+        env = EpisodicStatsWrapper(env)
 
     return env
 
@@ -54,7 +57,7 @@ def add_extra_params(parser):
     parser.add_argument("--sent_emb_model", type=str, default="sentence-transformers/sentence-t5-base", help="Name of sentence embedding model.")
 
 def custom_env_override_defaults(parser):
-    parser.set_defaults(encoder_conv_architecture="minihack", num_workers=2, num_learners=1, train_dir=os.environ.get("DEFAULT_TRAIN_DIR", "./train_dir"))
+    parser.set_defaults(encoder_conv_architecture="minihack", num_workers=8, num_learners=4, train_dir=os.environ.get("DEFAULT_TRAIN_DIR", "./train_dir"))
 
 def parse_args(argv=None, evaluation=False):
     parser, partial_cfg = parse_sf_args(argv=argv, evaluation=evaluation)
@@ -65,8 +68,9 @@ def parse_args(argv=None, evaluation=False):
     return final_cfg
 
 def main():
-    setup_free_gpus()
     cfg = parse_args(evaluation=False)
+    if cfg.device == "gpu":
+        setup_free_gpus()
     print(f"Working directory: {cfg.train_dir}")
     print(f"Environment: {cfg.env}")
     register_custom_components(cfg.env, evaluation=False)

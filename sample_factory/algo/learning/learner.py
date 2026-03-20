@@ -259,10 +259,11 @@ class Learner(Configurable):
         if self.cfg.use_reward_model:
             from reward_model.custom_encoders import RewardEncoder
 
-            self.reward_model = RewardEncoder(self.cfg, self.env_info.obs_space)
+            self.reward_model = RewardEncoder(self.cfg, self.env_info.obs_space,)
 
             with open(os.path.join(os.environ.get("WORKING_DIR"), self.cfg.reward_model_path, "reward_model.pth"), "rb") as f:
-                self.reward_model.load_state_dict(torch.load(f, weights_only=True))
+                device = "gpu" if self.cfg.device == "cuda" else "cpu"
+                self.reward_model.load_state_dict(torch.load(f, weights_only=True, map_location=torch.device(device)))
             
             self.reward_model.eval()
 
@@ -837,6 +838,11 @@ class Learner(Configurable):
                     should_record_summaries &= epoch == summaries_epoch and batch_num == summaries_batch
                     should_record_summaries |= force_summaries
                     if should_record_summaries:
+                        # Collect intrinsic/extrinsic rewards for summary
+                        if "rewards_intrinsic" in mb:
+                            mean_intrinsic_reward = mb.rewards_intrinsic.mean()
+                            mean_extrinsic_reward = mb.rewards_extrinsic.mean()
+
                         # hacky way to collect all of the intermediate variables for summaries
                         summary_vars = {**locals(), **loss_summaries}
                         stats_and_summaries = self._record_summaries(AttrDict(summary_vars))
@@ -945,6 +951,10 @@ class Learner(Configurable):
         stats.version_diff_min = version_diff.min()
         stats.version_diff_max = version_diff.max()
 
+        if hasattr(var, "mean_intrinsic_reward"):
+            stats.reward_intrinsic_batch_mean = var.mean_intrinsic_reward
+            stats.reward_extrinsic_batch_mean = var.mean_extrinsic_reward
+
         for key, value in stats.items():
             stats[key] = to_scalar(value)
 
@@ -966,6 +976,10 @@ class Learner(Configurable):
         for key, x in normalized_obs.items():
             normalized_obs[key] = x.view(og_shape[key])
 
+        # Restore un-normalised obs for use with reward model
+        for key, x in obs.items():
+            obs[key] = x.view(og_shape[key])
+
         return normalized_obs
 
     def _prepare_batch(self, batch: TensorDict) -> Tuple[TensorDict, int, int]:
@@ -986,16 +1000,9 @@ class Learner(Configurable):
             if not self.actor_critic.training:
                 self.actor_critic.train()
 
-            # Calculate intrinsic reward using reward model
-            if self.cfg.use_reward_model:
-                intrinsic_rewards = self.reward_model.forward_batch_time(buff["obs"])
-                intrinsic_rewards = (intrinsic_rewards > self.rew_eps_threshold) * intrinsic_rewards
-
-                buff["rewards"] = (self.cfg.extrinsic_reward * buff["rewards"]) + (self.cfg.intrinsic_reward * intrinsic_rewards)
-
 
             buff["normalized_obs"] = self._prepare_and_normalize_obs(buff["obs"])
-            del buff["obs"]  # don't need non-normalized obs anymore
+            # del buff["obs"]  # don't need non-normalized obs anymore
 
             # calculate estimated value for the next step (T+1)
             normalized_last_obs = buff["normalized_obs"][:, -1]
@@ -1024,6 +1031,25 @@ class Learner(Configurable):
                 # Multiply by both time_out and done flags to make sure we count only timeouts in terminal states.
                 # There was a bug in older versions of isaacgym where timeouts were reported for non-terminal states.
                 buff["rewards"].add_(self.cfg.gamma * denormalized_values[:, :-1] * buff["time_outs"] * buff["dones"])
+            
+            # Intrinsic reward additions
+            if self.cfg.intrinsic_reward > 0:
+                # obs is B x T+1 x features, needs to be (B x T) x F
+                batch_size, time_steps = buff["rewards"].shape
+
+                obs_for_reward = {}
+
+                for k, v in buff["obs"].items():
+                    feature_shape = buff["obs"][k].shape[2:]
+                    obs_for_reward[k] = v[:, 1:].reshape((batch_size * time_steps,) + feature_shape)
+                
+                intrinsic_rewards = self.reward_model.forward_batch_time(obs_for_reward)
+                intrinsic_rewards = ((intrinsic_rewards > self.rew_eps_threshold) * intrinsic_rewards)
+                
+                buff["rewards_extrinsic"] = buff["rewards"].clone()
+                buff["rewards_intrinsic"] = intrinsic_rewards.to(buff["rewards"].device).reshape(batch_size, time_steps)
+                
+                buff["rewards"] = (self.cfg.extrinsic_reward * buff["rewards"]) + (self.cfg.intrinsic_reward * buff["rewards_intrinsic"])
 
             if not self.cfg.with_vtrace:
                 # calculate advantage estimate (in case of V-trace it is done separately for each minibatch)
@@ -1039,7 +1065,7 @@ class Learner(Configurable):
                 buff["returns"] = buff["advantages"] + buff["valids"][:, :-1] * denormalized_values[:, :-1]
 
             # remove next step obs, rnn_states, and values from the batch, we don't need them anymore
-            for key in ["normalized_obs", "rnn_states", "values", "valids"]:
+            for key in ["normalized_obs", "obs", "rnn_states", "values", "valids"]:
                 buff[key] = buff[key][:, :-1]
 
             dataset_size = buff["actions"].shape[0] * buff["actions"].shape[1]
@@ -1067,7 +1093,7 @@ class Learner(Configurable):
                 # likewise, some invalid values of log_prob_actions can cause NaNs or infs
                 buff["log_prob_actions"][invalid_indices] = -1  # -1 seems like a safe value
 
-            return buff, dataset_size, num_invalids
+            return buff, dataset_size, num_invalids        
 
     def train(self, batch: TensorDict) -> Optional[Dict]:
         with self.timing.add_time("misc"):

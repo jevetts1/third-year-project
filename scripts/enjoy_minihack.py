@@ -2,7 +2,7 @@ import sys
 import logging
 
 from sample_factory.enjoy import enjoy
-from dataset_generation.train_minihack import register_custom_components, parse_args
+from scripts.train_minihack import register_custom_components, parse_args
 
 import os
 from dotenv import load_dotenv
