@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 from typing import List, Dict, Tuple
 from dotenv import load_dotenv
+
 load_dotenv()
 WORKING_DIR = os.environ.get("WORKING_DIR", "./")
 
@@ -17,7 +18,6 @@ import minihack
 import gymnasium as gym
 
 from reward_model.custom_encoders import RewardEncoder, RunningMeanStd
-
 from sample_factory.cfg.arguments import parse_full_cfg, parse_sf_args
 from utils import setup_free_gpus
 
@@ -34,12 +34,14 @@ def add_extra_params(parser):
 
     return parser
 
+
 def parse_args(argv=None, evaluation=False):
     parser, _ = parse_sf_args(argv=argv, evaluation=evaluation)
     add_extra_params(parser)
     final_cfg = parse_full_cfg(parser, argv)
 
     return final_cfg
+
 
 def collect_train_norm_quantiles(cfg, reward_model, obs_pairs):
     reward_model.eval()
@@ -48,9 +50,7 @@ def collect_train_norm_quantiles(cfg, reward_model, obs_pairs):
     with torch.no_grad():
         for i in range(0, len(obs_pairs), cfg.batch_size):
             batch = obs_pairs[i:i+cfg.batch_size]
-            
-            # forward_pair outputs shape [B, 2, 1]. view(-1) flattens it into a 1D list of scores
-            batch_rewards = reward_model.forward_pair(batch).view(-1)
+            batch_rewards = reward_model.forward_pair(batch).view(-1).cpu()
             rewards.append(batch_rewards)
 
     rewards = torch.cat(rewards)
@@ -69,11 +69,15 @@ def collect_train_norm_quantiles(cfg, reward_model, obs_pairs):
     
     print(f"Saved reward quantiles to: {csv_path}")
 
+
 def train_reward(cfg):                                
+    device = torch.device("cuda" if cfg.device == "gpu" and torch.cuda.is_available() else "cpu")
+    
     dummy_env = gym.make(cfg.env)
     dummy_obs, _ = dummy_env.reset()
 
     reward_model = RewardEncoder(cfg, dummy_obs)
+    reward_model.to(device)
 
     optimizer = torch.optim.Adam(reward_model.parameters(), lr=cfg.lr)
     loss_fn = lambda logprobs, target: -(target * logprobs).sum() / logprobs.shape[0]
@@ -87,7 +91,7 @@ def train_reward(cfg):
     print(f"Loaded {len(raw_obs_pairs)} obs_pairs and {len(preferences)} preferences.")
 
     if len(preferences) < len(raw_obs_pairs):
-        print("Found less preferences than observation pairs. Truncating obs_pairs.")
+        print("Found fewer preferences than observation pairs. Truncating obs_pairs.")
         raw_obs_pairs = raw_obs_pairs[:len(preferences)]
 
     valid_mask = (preferences != 3)
@@ -105,37 +109,28 @@ def train_reward(cfg):
 
     train_obs = [obs_pairs[i] for i in train_idx]
     test_obs = [obs_pairs[i] for i in test_idx]
-
-    print(train_obs[0])
     
     train_prefs = preferences[train_idx]
     test_prefs = preferences[test_idx]
 
     print(f"Training on {len(train_obs)} samples, validating on {len(test_obs)} samples.")
 
-    device = "cuda" if cfg.device == "gpu" else "cpu"
-    reward_model.to(device)
-
-    tot_num_iter = 0
-    
     for epoch in range(cfg.epochs):
         reward_model.train()
         train_loss = 0.0
         train_acc = 0.0
         num_train_batches = 0
         
-        # Training loop
         for i in range(0, len(train_obs), cfg.batch_size):
             obs_pair_batch = train_obs[i: i+cfg.batch_size]
             pref_batch = train_prefs[i: i+cfg.batch_size]
 
             rewards = reward_model.forward_pair(obs_pair_batch).squeeze(-1)
             
-            # Convert labels to soft
-            labels = pref_batch.to(device).type(torch.float)
+            labels = pref_batch.to(device=device, dtype=torch.float)
             labels[torch.where(labels > 1)[0]] = 0.5
+            
             soft_labels = torch.zeros(len(rewards), 2, device=device)
-
             soft_labels[:, 1] = labels
             soft_labels[:, 0] = 1.0 - labels
 
@@ -155,13 +150,11 @@ def train_reward(cfg):
             if valid_acc_indices.any():
                 train_acc += np.mean(reward_argmax[valid_acc_indices] == np_labels[valid_acc_indices])
             
-            tot_num_iter += 1
             num_train_batches += 1
         
         avg_train_loss = train_loss / num_train_batches
         avg_train_acc = train_acc / num_train_batches if num_train_batches > 0 else 0.0
 
-        # Evaluate model after each epoch
         reward_model.eval()
         val_loss = 0.0
         val_acc = 0.0
@@ -174,10 +167,10 @@ def train_reward(cfg):
 
                 rewards = reward_model.forward_pair(obs_pair_batch).squeeze(-1)
 
-                labels = pref_batch.to(device).type(torch.float)
+                labels = pref_batch.to(device=device, dtype=torch.float)
                 labels[torch.where(labels > 1)[0]] = 0.5
+                
                 soft_labels = torch.zeros(len(rewards), 2, device=device)
-
                 soft_labels[:, 1] = labels
                 soft_labels[:, 0] = 1.0 - labels
 
@@ -210,21 +203,23 @@ def train_reward(cfg):
 
 
 def get_rms(cfg, reward_model, all_msgs_input, device):
-    print("Calculating RMS of the reward function...")
     reward_rms = RunningMeanStd(device)
     all_msgs_rewards = []
     dataset_size = len(all_msgs_input['message'])
+    
     with torch.no_grad():
         num_iterations = int(dataset_size / cfg.batch_size) + 1
         for i in range(num_iterations):
-            indices = range(i * cfg.batch_size, min((i+1) * cfg.batch_size, dataset_size) )
+            indices = range(i * cfg.batch_size, min((i+1) * cfg.batch_size, dataset_size))
 
-            mb = {}
-            mb['message'] = all_msgs_input['message'][indices]
-            mb['diffstats'] = all_msgs_input['diffstats'][indices]
+            mb = {
+                'message': all_msgs_input['message'][indices].to(device),
+                'diffstats': all_msgs_input['diffstats'][indices].to(device)
+            }
+            
             result = reward_model(mb)
 
-            rewards = result.rewards # sequence length x BS x 2
+            rewards = result.rewards 
             rewards = rewards.reshape(-1, 1)
             all_msgs_rewards.append(rewards)
             reward_rms.update(rewards)
@@ -234,11 +229,10 @@ def get_rms(cfg, reward_model, all_msgs_input, device):
 
 
 def main():
-    setup_free_gpus()
-
     cfg = parse_args()
+    if cfg.device == "gpu":
+        setup_free_gpus(7000)
     train_reward(cfg)
-    return
 
 
 if __name__ == '__main__':

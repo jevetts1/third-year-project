@@ -1,5 +1,4 @@
 from utils import setup_free_gpus
-setup_free_gpus()
 
 import os
 import argparse
@@ -61,6 +60,7 @@ if __name__ == "__main__":
         print(f"Using LLM Annotator with model: {args.model} via provider: {args.llm_provider}")
         
         if args.llm_provider == "local":
+            setup_free_gpus()
             llm_backend = LocalLLM(model_name=args.model)
         elif args.llm_provider == "openai":
             llm_backend = OpenAILLM(model_name=args.model, max_workers=args.batch_size)

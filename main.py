@@ -33,12 +33,14 @@ class MotifConfig:
     
     raw_data_dir: Optional[str] = None
     annotated_data_dir: Optional[str] = None
+    train_dir: str = WORKING_DIR + "/train_dir"
     
     device: str = "gpu"
 
     with_wandb: bool = True
     wandb_project: str = "motif-nethack"
     wandb_user: str = "" 
+    wandb_dir: str = WORKING_DIR
 
 class MotifPipeline:
     def __init__(self, config: MotifConfig):
@@ -59,12 +61,13 @@ class MotifPipeline:
             subprocess.run(cmd, check=True, stdout=sys.stdout, stderr=sys.stderr)
         except subprocess.CalledProcessError as e:
             print(f"\n[ERROR] Command failed with exit code {e.returncode}")
-            sys.exit(e.returncode)
+            # sys.exit(e.returncode)
 
     def _get_wandb_flags(self) -> List[str]:
         flags = [f"--with_wandb={self.cfg.with_wandb}"]
         if self.cfg.with_wandb:
             flags.append(f"--wandb_project={self.cfg.wandb_project}")
+            flags.append(f"--wandb_dir={self.cfg.wandb_dir}")
             if self.cfg.wandb_user:
                 flags.append(f"--wandb_user={self.cfg.wandb_user}")
         return flags
@@ -79,8 +82,11 @@ class MotifPipeline:
                 "python", "-m", "scripts.train_minihack",
                 f"--env={self.cfg.env}",
                 f"--experiment={self.cfg.baseline_experiment}",
-                f"--train_for_env_steps={self.cfg.steps_per_iteration}"
-            ] + self._get_wandb_flags()
+                f"--train_for_env_steps={self.cfg.steps_per_iteration}",
+                "--num_workers=8",
+                "--num_envs_per_worker=10",
+                "--with_wandb=False",
+            ]
             
             self._run_cmd(train_cmd)
 
@@ -92,7 +98,7 @@ class MotifPipeline:
                 f"--experiment={self.cfg.baseline_experiment}",
                 "--no_render",
                 f"--max_num_episodes={self.cfg.episodes_per_iteration}",
-                f"--training_iter={int((i * self.cfg.steps_per_iteration) / 1000)}k"
+                f"--training_iter={int((i * self.cfg.steps_per_iteration) / 1000)}k", 
             ]
             self._run_cmd(enjoy_cmd)
 
@@ -119,6 +125,7 @@ class MotifPipeline:
             f"--data_dir={self.annotated_data_dir}",
             f"--env={self.cfg.env}",
             f"--epochs={self.cfg.reward_epochs}",
+            f"--device={self.cfg.device}",
             "--blstats_keys"
         ] + self.cfg.blstats_keys
         
@@ -139,12 +146,22 @@ class MotifPipeline:
             "--num_workers=8",
             "--num_envs_per_worker=10",
             f"--device={self.cfg.device}",
-            "--flush_summaries_interval=5",
-            "--max_policy_lag=30",
             "--blstats_keys",
         ] + self.cfg.blstats_keys + self._get_wandb_flags()
         
         self._run_cmd(cmd)
+
+    def upload_wandb(self):
+        if self.cfg.with_wandb:
+            target_dir = os.path.join(self.cfg.train_dir, self.cfg.final_experiment, ".summary/0")
+            
+            print(f"\n--- Syncing Offline W&B Data from {target_dir} ---")
+            
+            export_api_key = ["export", f"WANDB_API_KEY={os.environ.get('WANDB_API_KEY')}"]
+            cmd = ["wandb", "sync", target_dir]
+            
+            self._run_cmd(export_api_key)
+            self._run_cmd(cmd)
 
     def run_all(self):
         full_raw_dir = os.path.join(WORKING_DIR, self.raw_data_dir)
@@ -157,6 +174,7 @@ class MotifPipeline:
             print(f"\n[SKIP] Found existing reward model at {reward_model_path}")
             print("Skipping data collection, annotation, and reward model training.")
             self.run_step_final_rl()
+            self.upload_wandb()
             print("\nMotif Pipeline Completed Successfully!")
             return
             
@@ -165,6 +183,7 @@ class MotifPipeline:
             print("Skipping data collection and annotation.")
             self.run_step_train_reward_model()
             self.run_step_final_rl()
+            self.upload_wandb()
             print("\nMotif Pipeline Completed Successfully!")
             return
             
@@ -181,6 +200,7 @@ class MotifPipeline:
             self.run_step_annotation()
             self.run_step_train_reward_model()
             self.run_step_final_rl()
+            self.upload_wandb()
             print("\nMotif Pipeline Completed Successfully!")
             return
 
@@ -189,6 +209,7 @@ class MotifPipeline:
         self.run_step_annotation()
         self.run_step_train_reward_model()
         self.run_step_final_rl()
+        self.upload_wandb()
         print("\nMotif Pipeline Completed Successfully!")
 
 if __name__ == "__main__":
@@ -219,7 +240,7 @@ if __name__ == "__main__":
     river_config = MotifConfig(
         env="MiniHack-River-v0",
         baseline_experiment="river",
-        final_experiment="river-reward",
+        final_experiment="river-ext",
         
         collection_iterations=10,
         steps_per_iteration=100_000,
@@ -228,11 +249,11 @@ if __name__ == "__main__":
         task="river",
         dataset_size=10_000,
         
-        final_train_steps=1_000_000,
+        final_train_steps=10_000_000,
         blstats_keys=["x", "y"],
         
-        intrinsic_reward_coeff=0.1,
-        extrinsic_reward_coeff=0.0,
+        intrinsic_reward_coeff=0.0,
+        extrinsic_reward_coeff=1.0,
 
         reward_epochs=10,
 

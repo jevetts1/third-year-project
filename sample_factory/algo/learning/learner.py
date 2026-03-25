@@ -1033,7 +1033,7 @@ class Learner(Configurable):
                 buff["rewards"].add_(self.cfg.gamma * denormalized_values[:, :-1] * buff["time_outs"] * buff["dones"])
             
             # Intrinsic reward additions
-            if self.cfg.intrinsic_reward > 0:
+            if self.cfg.use_reward_model and self.cfg.intrinsic_reward > 0:
                 # obs is B x T+1 x features, needs to be (B x T) x F
                 batch_size, time_steps = buff["rewards"].shape
 
@@ -1044,6 +1044,10 @@ class Learner(Configurable):
                     obs_for_reward[k] = v[:, 1:].reshape((batch_size * time_steps,) + feature_shape)
                 
                 intrinsic_rewards = self.reward_model.forward_batch_time(obs_for_reward)
+
+                # Normalise rewards
+                
+
                 intrinsic_rewards = ((intrinsic_rewards > self.rew_eps_threshold) * intrinsic_rewards)
                 
                 buff["rewards_extrinsic"] = buff["rewards"].clone()

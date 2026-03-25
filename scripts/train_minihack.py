@@ -70,7 +70,7 @@ def parse_args(argv=None, evaluation=False):
 def main():
     cfg = parse_args(evaluation=False)
     if cfg.device == "gpu":
-        setup_free_gpus()
+        setup_free_gpus(5000)
     print(f"Working directory: {cfg.train_dir}")
     print(f"Environment: {cfg.env}")
     register_custom_components(cfg.env, evaluation=False)
