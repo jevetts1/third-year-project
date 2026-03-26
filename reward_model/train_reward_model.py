@@ -217,7 +217,7 @@ def train_reward(cfg):
 def main():
     cfg = parse_args()
     if cfg.device == "gpu":
-        setup_free_gpus(7000)
+        setup_free_gpus(1, 5000)
     train_reward(cfg)
 
 
