@@ -16,7 +16,7 @@ from sample_factory.utils.typing import Config, ObsSpace
 from sample_factory.utils.utils import log
 
 from reward_model.custom_encoders import MiniHackEncoder
-from dataset_generation.custom_envs import ObsSavingWrapper, EpisodicStatsWrapper
+from dataset_generation.custom_envs import ObsSavingWrapper, EpisodicStatsWrapper, MessageWrapper
 from utils import setup_free_gpus
 
 load_dotenv()
@@ -37,6 +37,9 @@ def make_minihack_env(full_env_name: str, cfg: Config, env_config, render_mode: 
     else:
         env = EpisodicStatsWrapper(env)
 
+    if cfg.use_reward_model:
+        env = MessageWrapper(env)
+
     return env
 
 def register_custom_components(env_name, evaluation=False):
@@ -51,6 +54,10 @@ def add_extra_params(parser):
     parser.add_argument("--extrinsic_reward", type=float, default=0.0)
     parser.add_argument("--intrinsic_reward", type=float, default=0.1)
     parser.add_argument("--eps_threshold_quantile", type=float, default=0.5)
+    parser.add_argument("--beta_count_exponent", type=float, default=3)
+    # GPU args
+    parser.add_argument("--min_gpu_mem", type=float, default=5000)
+    parser.add_argument("--max_gpu_usage", type=float, default=50)
     # Other args
     parser.add_argument("--training_iter", type=str, default="0", help="Current training iteration for saving files.")
     parser.add_argument("--blstats_keys", nargs="+", type=str, default=None, help="Keys to use in blstats processing.")
@@ -70,7 +77,7 @@ def parse_args(argv=None, evaluation=False):
 def main():
     cfg = parse_args(evaluation=False)
     if cfg.device == "gpu":
-        setup_free_gpus(5000)
+        setup_free_gpus(1, cfg.min_gpu_mem, cfg.max_gpu_usage)
     print(f"Working directory: {cfg.train_dir}")
     print(f"Environment: {cfg.env}")
     register_custom_components(cfg.env, evaluation=False)

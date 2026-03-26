@@ -261,9 +261,14 @@ class Learner(Configurable):
 
             self.reward_model = RewardEncoder(self.cfg, self.env_info.obs_space,)
 
-            with open(os.path.join(os.environ.get("WORKING_DIR"), self.cfg.reward_model_path, "reward_model.pth"), "rb") as f:
-                device = "gpu" if self.cfg.device == "cuda" else "cpu"
-                self.reward_model.load_state_dict(torch.load(f, weights_only=True, map_location=torch.device(device)))
+            with open(os.path.join(os.environ.get("WORKING_DIR", "./"), self.cfg.reward_model_path, "reward_model.pth"), "rb") as f:
+                device = "cuda" if self.cfg.device == "gpu" and torch.cuda.is_available() else "cpu"
+                
+                checkpoint = torch.load(f, weights_only=True, map_location=torch.device(device))
+                
+                self.reward_model.load_state_dict(checkpoint['model'])
+                self.reward_model_mean = checkpoint['reward_mean']
+                self.reward_model_var = checkpoint['reward_var']
             
             self.reward_model.eval()
 
@@ -841,7 +846,8 @@ class Learner(Configurable):
                         # Collect intrinsic/extrinsic rewards for summary
                         if "rewards_intrinsic" in mb:
                             mean_intrinsic_reward = mb.rewards_intrinsic.mean()
-                            mean_extrinsic_reward = mb.rewards_extrinsic.mean()
+
+                        mean_extrinsic_reward = mb.rewards_extrinsic.mean()
 
                         # hacky way to collect all of the intermediate variables for summaries
                         summary_vars = {**locals(), **loss_summaries}
@@ -951,10 +957,12 @@ class Learner(Configurable):
         stats.version_diff_min = version_diff.min()
         stats.version_diff_max = version_diff.max()
 
+        stats.reward_extrinsic_batch_mean = var.mean_extrinsic_reward
+
+        # Add intrinsic batch mean if it exists
         if hasattr(var, "mean_intrinsic_reward"):
             stats.reward_intrinsic_batch_mean = var.mean_intrinsic_reward
-            stats.reward_extrinsic_batch_mean = var.mean_extrinsic_reward
-
+            
         for key, value in stats.items():
             stats[key] = to_scalar(value)
 
@@ -1032,13 +1040,17 @@ class Learner(Configurable):
                 # There was a bug in older versions of isaacgym where timeouts were reported for non-terminal states.
                 buff["rewards"].add_(self.cfg.gamma * denormalized_values[:, :-1] * buff["time_outs"] * buff["dones"])
             
+            # For use in intrinsic calculation and logging
+            buff["rewards_extrinsic"] = buff["rewards"].clone()
+            
             # Intrinsic reward additions
             if self.cfg.use_reward_model and self.cfg.intrinsic_reward > 0:
                 # obs is B x T+1 x features, needs to be (B x T) x F
                 batch_size, time_steps = buff["rewards"].shape
 
                 obs_for_reward = {}
-
+                
+                # Reshape observation keys to match buffer shape
                 for k, v in buff["obs"].items():
                     feature_shape = buff["obs"][k].shape[2:]
                     obs_for_reward[k] = v[:, 1:].reshape((batch_size * time_steps,) + feature_shape)
@@ -1046,14 +1058,20 @@ class Learner(Configurable):
                 intrinsic_rewards = self.reward_model.forward_batch_time(obs_for_reward)
 
                 # Normalise rewards
-                
+                intrinsic_rewards = (intrinsic_rewards - self.reward_model_mean) / (self.reward_model_var) ** 0.5
 
+                # Only get rewards above threshold
                 intrinsic_rewards = ((intrinsic_rewards > self.rew_eps_threshold) * intrinsic_rewards)
+
+                # Normalise by message count 
+                msg_count =  obs_for_reward['msg_count'].squeeze().cpu()
+                msg_count_coeff = 1 / (msg_count ** (self.cfg.beta_count_exponent))
+                msg_count_coeff = msg_count_coeff.reshape(batch_size, time_steps).to(buff["rewards"].device)
                 
-                buff["rewards_extrinsic"] = buff["rewards"].clone()
                 buff["rewards_intrinsic"] = intrinsic_rewards.to(buff["rewards"].device).reshape(batch_size, time_steps)
                 
-                buff["rewards"] = (self.cfg.extrinsic_reward * buff["rewards"]) + (self.cfg.intrinsic_reward * buff["rewards_intrinsic"])
+                buff["rewards"] = (self.cfg.extrinsic_reward * buff["rewards"]) + \
+                    (self.cfg.intrinsic_reward * msg_count_coeff * buff["rewards_intrinsic"])
 
             if not self.cfg.with_vtrace:
                 # calculate advantage estimate (in case of V-trace it is done separately for each minibatch)

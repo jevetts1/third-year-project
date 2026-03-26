@@ -22,9 +22,12 @@ proceeding to the exit, so factor this into the preference. \
 
 RIVER_PROMPT = (
     "Prefer agents that interact with boulders; boulders are used to cross the river which is the goal. "
-    "Agents that are pushing boulders and have higher x coordinates should be favoured. " 
+    "Agents that are pushing boulders should be favoured. " 
     "This is because the exit is over the river on the right side of the map. Boulders must be pushed "
     "this way to reach the exit. "
+    "The river begins at X coordinate 44, so an agent with X coordinate 44 or higher is highly favoured. "
+    "Otherwise, favour interactions with boulders AND higher X coordinates, with preference first for "
+    "boulder interaction. "
 )
 
 ULTIMATE_PROMPT = (

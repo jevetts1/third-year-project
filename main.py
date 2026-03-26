@@ -37,6 +37,9 @@ class MotifConfig:
     
     device: str = "gpu"
 
+    min_gpu_mem: float = 5000
+    max_gpu_usage: float = 50
+
     with_wandb: bool = True
     wandb_project: str = "motif-nethack"
     wandb_user: str = "" 
@@ -146,6 +149,8 @@ class MotifPipeline:
             "--num_workers=8",
             "--num_envs_per_worker=10",
             f"--device={self.cfg.device}",
+            f"--min_gpu_mem={self.cfg.min_gpu_mem}",
+            f"--max_gpu_usage={self.cfg.max_gpu_usage}",
             "--blstats_keys",
         ] + self.cfg.blstats_keys + self._get_wandb_flags()
         
@@ -157,10 +162,10 @@ class MotifPipeline:
             
             print(f"\n--- Syncing Offline W&B Data from {target_dir} ---")
             
-            export_api_key = ["export", f"WANDB_API_KEY={os.environ.get('WANDB_API_KEY')}"]
+            # export_api_key = ["export", f"WANDB_API_KEY={os.environ.get('WANDB_API_KEY')}"]
             cmd = ["wandb", "sync", target_dir]
             
-            self._run_cmd(export_api_key)
+            # self._run_cmd(export_api_key)
             self._run_cmd(cmd)
 
     def run_all(self):
@@ -240,7 +245,7 @@ if __name__ == "__main__":
     river_config = MotifConfig(
         env="MiniHack-River-v0",
         baseline_experiment="river",
-        final_experiment="river-ext",
+        final_experiment="river-int-new-prompt",
         
         collection_iterations=10,
         steps_per_iteration=100_000,
@@ -250,14 +255,16 @@ if __name__ == "__main__":
         dataset_size=10_000,
         
         final_train_steps=10_000_000,
-        blstats_keys=["x", "y"],
+        blstats_keys=["x"],
         
-        intrinsic_reward_coeff=0.0,
-        extrinsic_reward_coeff=1.0,
+        intrinsic_reward_coeff=0.1,
+        extrinsic_reward_coeff=0.0,
 
         reward_epochs=10,
 
         device="gpu",
+        min_gpu_mem=3000,
+    
         with_wandb=True
     )
     

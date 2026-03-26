@@ -1,47 +1,73 @@
 import os
 import subprocess
 
-def setup_free_gpus(min_memory_threshold_mib=7900):
+def setup_free_gpus(num_gpus=1, min_memory_threshold_mb=5000, max_usage_threshold=50):
     """
     Checks available GPUs and sets os.environ['CUDA_VISIBLE_DEVICES'] 
-    to a list of GPUs that have at least `min_memory_threshold_mib` free memory.
+    to a list of GPUs meeting memory and usage thresholds.
     
     Args:
-        min_memory_threshold_mib (int): The minimum required free memory in MiB.
+        num_gpus (int): Number of GPUs to allocate.
+        min_memory_threshold_mb (float): Minimum required free memory in MB.
+        max_usage_threshold (float): Maximum allowed GPU utilisation percentage (0-100).
         
     Returns:
         list: A list of the string indices of the enabled GPUs (e.g., ['0', '2']).
     """
     cmd = [
         'nvidia-smi', 
-        '--query-gpu=index,memory.free', 
+        '--query-gpu=index,memory.free,utilization.gpu', 
         '--format=csv,nounits,noheader'
     ]
-    result = subprocess.check_output(cmd, encoding='utf-8')
     
-    free_gpus = []
+    try:
+        result = subprocess.check_output(cmd, encoding='utf-8')
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError(f"[GPU Setup] nvidia-smi failed: {e}")
+    
+    valid_gpus = []
     lines = result.strip().split('\n')
 
-    def mib2mb(mib):
-        return mib / 1.048576
-    
     for line in lines:
-        if not line: continue
+        if not line.strip(): 
+            continue
         
         parts = line.split(',')
-        gpu_index = parts[0].strip()
-        free_memory = int(parts[1].strip())
+        if len(parts) < 3:
+            continue
+            
+        try:
+            gpu_index = parts[0].strip()
+            
+            free_memory_mib = float(parts[1].strip())
+            free_memory_mb = free_memory_mib * 1.048576
+            
+            util_str = parts[2].strip()
+            gpu_usage = float(util_str)
+        except ValueError:
+            continue
         
-        if free_memory >= mib2mb(min_memory_threshold_mib):
-            free_gpus.append(gpu_index)
+        if free_memory_mb >= min_memory_threshold_mb and gpu_usage <= max_usage_threshold:
+            valid_gpus.append({
+                'index': gpu_index,
+                'free_mb': free_memory_mb,
+                'usage': gpu_usage
+            })
     
-    if free_gpus:
-        os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(free_gpus)
-        print(f"[GPU Setup] Enabled GPUs: {free_gpus}")
-    else:
-        raise MemoryError(f"[GPU Setup] No GPUs found with >= {min_memory_threshold_mib} MiB free memory. Aborting.")
+    valid_gpus.sort(key=lambda x: (x['usage'], -x['free_mb']))
+    
+    selected_gpus = [gpu['index'] for gpu in valid_gpus[:num_gpus]]
+    
+    if len(selected_gpus) < num_gpus:
+        raise MemoryError(
+            f"[GPU Setup] Found only {len(selected_gpus)} valid GPUs, but {num_gpus} were requested. "
+            f"Thresholds: >={min_memory_threshold_mb} MB free, <={max_usage_threshold}% usage."
+        )
         
-    return free_gpus
+    os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(selected_gpus)
+    print(f"[GPU Setup] Enabled GPUs: {selected_gpus}")
+        
+    return selected_gpus
 
 
 class AttrDict(dict):

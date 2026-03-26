@@ -53,14 +53,18 @@ def collect_train_norm_quantiles(cfg, reward_model, obs_pairs):
             batch_rewards = reward_model.forward_pair(batch).view(-1).cpu()
             rewards.append(batch_rewards)
 
-    rewards = torch.cat(rewards)
+    rewards = torch.cat(rewards).float()
+
+    reward_mean = rewards.mean().item()
+    reward_var = rewards.var().item()
+    rewards_norm = (rewards - reward_mean) / np.sqrt(reward_var + 1e-8)
 
     quantiles = np.arange(0.05, 1.00, 0.05)
     quantiles = np.round(quantiles, 2)
     
     reward_quantiles = []
     for q in quantiles:
-        reward_quantiles.append(torch.quantile(rewards.float(), q).item())
+        reward_quantiles.append(torch.quantile(rewards_norm, q).item())
 
     df = pd.DataFrame([reward_quantiles], columns=quantiles)
     
@@ -68,6 +72,9 @@ def collect_train_norm_quantiles(cfg, reward_model, obs_pairs):
     df.to_csv(csv_path, index=False)
     
     print(f"Saved reward quantiles to: {csv_path}")
+    print(f"Dataset Reward Mean: {reward_mean:.4f} | Var: {reward_var:.4f}")
+    
+    return reward_mean, reward_var
 
 
 def train_reward(cfg):                                
@@ -195,38 +202,17 @@ def train_reward(cfg):
               f"Train Loss: {avg_train_loss:.4f} | Train Acc: {avg_train_acc:.4f}\n"
               f"Val Loss:   {avg_val_loss:.4f} | Val Acc:   {avg_val_acc:.4f}")
 
+    reward_mean, reward_var = collect_train_norm_quantiles(cfg, reward_model, obs_pairs)
+
     save_path = os.path.join(WORKING_DIR, cfg.data_dir, "reward_model.pth")
-    print(f"Saving trained reward model to: {save_path}")
-    torch.save(reward_model.state_dict(), save_path)
-
-    collect_train_norm_quantiles(cfg, reward_model, obs_pairs)
-
-
-def get_rms(cfg, reward_model, all_msgs_input, device):
-    reward_rms = RunningMeanStd(device)
-    all_msgs_rewards = []
-    dataset_size = len(all_msgs_input['message'])
+    print(f"Saving trained reward model dictionary to: {save_path}")
     
-    with torch.no_grad():
-        num_iterations = int(dataset_size / cfg.batch_size) + 1
-        for i in range(num_iterations):
-            indices = range(i * cfg.batch_size, min((i+1) * cfg.batch_size, dataset_size))
-
-            mb = {
-                'message': all_msgs_input['message'][indices].to(device),
-                'diffstats': all_msgs_input['diffstats'][indices].to(device)
-            }
-            
-            result = reward_model(mb)
-
-            rewards = result.rewards 
-            rewards = rewards.reshape(-1, 1)
-            all_msgs_rewards.append(rewards)
-            reward_rms.update(rewards)
-
-    all_msgs_rewards = torch.vstack(all_msgs_rewards)
-    return reward_rms, all_msgs_rewards.flatten()
-
+    checkpoint = {
+        'model': reward_model.state_dict(),
+        'reward_mean': reward_mean,
+        'reward_var': reward_var,
+    }
+    torch.save(checkpoint, save_path)
 
 def main():
     cfg = parse_args()
