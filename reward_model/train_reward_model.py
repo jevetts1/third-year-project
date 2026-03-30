@@ -14,10 +14,10 @@ from dotenv import load_dotenv
 load_dotenv()
 WORKING_DIR = os.environ.get("WORKING_DIR", "./")
 
-import minihack
 import gymnasium as gym
 
-from reward_model.custom_encoders import RewardEncoder, RunningMeanStd
+# Import the new Crafter specific encoder
+from reward_model.reward_encoder import CrafterRewardEncoder
 from sample_factory.cfg.arguments import parse_full_cfg, parse_sf_args
 from utils import setup_free_gpus
 
@@ -26,11 +26,9 @@ def add_extra_params(parser):
     parser.set_defaults(
         batch_size=32,
     )
-    parser.add_argument("--data_dir", type=str, default="river-narrow_annotated_llm", help="Directory containing obs_pairs.pkl and preferences.pkl.")
+    parser.add_argument("--data_dir", type=str, default="crafter_annotated_llm", help="Directory containing obs_pairs.pkl and preferences.npy.")
     parser.add_argument("--epochs", type=int, default=5, help="Number of training epochs.")
     parser.add_argument("--lr", type=float, default=1e-4, help="Learning rate.")
-    parser.add_argument("--blstats_keys", nargs="+", type=str, default=None, help="Keys to use in blstats.")
-    parser.add_argument("--sent_emb_model", type=str, default="sentence-transformers/sentence-t5-base", help="Name of sentence embedding model.")
 
     return parser
 
@@ -78,12 +76,20 @@ def collect_train_norm_quantiles(cfg, reward_model, obs_pairs):
 
 
 def train_reward(cfg):                                
-    device = torch.device("cuda" if cfg.device == "gpu" and torch.cuda.is_available() else "cpu")
+    # Updated to safely catch "cuda" or "gpu" strings
+    device_str = "cuda" if cfg.device in ["gpu", "cuda"] and torch.cuda.is_available() else "cpu"
+    device = torch.device(device_str)
     
-    dummy_env = gym.make(cfg.env)
+    # Note: If your Crafter env needs the Sample Factory wrapper to output dicts instead of flat images, 
+    # you may need to use `create_env` from sample_factory.envs.create_env instead of gym.make here.
+    import crafter
+    from custom_crafter.env_wrappers import CrafterGymnasiumWrapper
+    base_env = crafter.Env()
+    dummy_env = CrafterGymnasiumWrapper(base_env)
     dummy_obs, _ = dummy_env.reset()
 
-    reward_model = RewardEncoder(cfg, dummy_obs)
+    # Instantiate the Crafter version
+    reward_model = CrafterRewardEncoder(cfg, dummy_obs)
     reward_model.to(device)
 
     optimizer = torch.optim.Adam(reward_model.parameters(), lr=cfg.lr)
@@ -104,7 +110,8 @@ def train_reward(cfg):
     valid_mask = (preferences != 3)
     valid_indices = torch.nonzero(valid_mask).flatten().tolist()
 
-    obs_pairs = [raw_obs_pairs[i] for i in valid_indices]
+    # grab only raw observations, not dictionary versions
+    obs_pairs = [raw_obs_pairs[i]["obs"] for i in valid_indices]
     preferences = preferences[valid_mask]
 
     n_samples = len(obs_pairs)
@@ -132,6 +139,7 @@ def train_reward(cfg):
             obs_pair_batch = train_obs[i: i+cfg.batch_size]
             pref_batch = train_prefs[i: i+cfg.batch_size]
 
+            # forward_pair now processes images and stats directly
             rewards = reward_model.forward_pair(obs_pair_batch).squeeze(-1)
             
             labels = pref_batch.to(device=device, dtype=torch.float)
@@ -216,11 +224,11 @@ def train_reward(cfg):
 
 def main():
     cfg = parse_args()
-    if cfg.device == "gpu":
-        setup_free_gpus(1, 5000)
+    if cfg.device in ["gpu", "cuda"]:
+        setup_free_gpus(num_gpus=1, min_memory_threshold_mb=5000, max_usage_threshold=50)
     train_reward(cfg)
 
 
 if __name__ == '__main__':
-    """python -m scripts.train_reward_model --data_dir=ultimate-15x15_annotated_llm --env=MiniHack-Room-Ultimate-15x15-v0 --blstats_keys hitpoints score level_number"""
+    """python -m scripts.train_reward_model --data_dir=crafter_annotated_llm --env=CrafterReward-v1"""
     sys.exit(main())

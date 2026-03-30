@@ -257,9 +257,9 @@ class Learner(Configurable):
         # Reward model additions
 
         if self.cfg.use_reward_model:
-            from reward_model.custom_encoders import RewardEncoder
+            from reward_model.reward_encoder import CrafterRewardEncoder
 
-            self.reward_model = RewardEncoder(self.cfg, self.env_info.obs_space,)
+            self.reward_model = CrafterRewardEncoder(self.cfg, self.env_info.obs_space,)
 
             with open(os.path.join(os.environ.get("WORKING_DIR", "./"), self.cfg.reward_model_path, "reward_model.pth"), "rb") as f:
                 device = "cuda" if self.cfg.device == "gpu" and torch.cuda.is_available() else "cpu"
@@ -1062,16 +1062,12 @@ class Learner(Configurable):
 
                 # Only get rewards above threshold
                 intrinsic_rewards = ((intrinsic_rewards > self.rew_eps_threshold) * intrinsic_rewards)
-
-                # Normalise by message count 
-                msg_count =  obs_for_reward['msg_count'].squeeze().cpu()
-                msg_count_coeff = 1 / (msg_count ** (self.cfg.beta_count_exponent))
-                msg_count_coeff = msg_count_coeff.reshape(batch_size, time_steps).to(buff["rewards"].device)
                 
                 buff["rewards_intrinsic"] = intrinsic_rewards.to(buff["rewards"].device).reshape(batch_size, time_steps)
                 
+                # Apply coefficients (removed the NetHack msg_count_coeff)
                 buff["rewards"] = (self.cfg.extrinsic_reward * buff["rewards"]) + \
-                    (self.cfg.intrinsic_reward * msg_count_coeff * buff["rewards_intrinsic"])
+                                  (self.cfg.intrinsic_reward * buff["rewards_intrinsic"])
 
             if not self.cfg.with_vtrace:
                 # calculate advantage estimate (in case of V-trace it is done separately for each minibatch)

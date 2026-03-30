@@ -9,23 +9,22 @@ load_dotenv()
 WORKING_DIR = os.environ.get("WORKING_DIR", "./")
 
 @dataclass
-class MotifConfig:
-    env: str = "MiniHack-River-v0"
-    baseline_experiment: str = "river_baseline"
-    final_experiment: str = "river_motif_final"
+class CrafterConfig:
+    env: str = "CrafterReward-v1"
+    baseline_experiment: str = "crafter_baseline"
+    final_experiment: str = "crafter_motif_final"
     
     collection_iterations: int = 10
     steps_per_iteration: int = 100000
     episodes_per_iteration: int = 100
     
-    task: str = "river"
+    task: str = "crafter_survival"
     dataset_size: int = 128
     llm_provider: str = "deepseek"
     llm_model: str = "deepseek-chat"
     annotator: str = "llm"
     
     final_train_steps: int = 1000000
-    blstats_keys: List[str] = field(default_factory=lambda: ["hitpoints", "score", "level_number"])
     reward_epochs: int = 10
     
     intrinsic_reward_coeff: float = 0.1
@@ -41,12 +40,13 @@ class MotifConfig:
     max_gpu_usage: float = 50
 
     with_wandb: bool = True
-    wandb_project: str = "motif-nethack"
+    wandb_project: str = "motif-crafter"
     wandb_user: str = "" 
     wandb_dir: str = WORKING_DIR
+    wandb_mode: str = "offline"
 
-class MotifPipeline:
-    def __init__(self, config: MotifConfig):
+class CrafterPipeline:
+    def __init__(self, config: CrafterConfig):
         self.cfg = config
         
         self.raw_data_dir = self.cfg.raw_data_dir or self.cfg.baseline_experiment
@@ -54,7 +54,7 @@ class MotifPipeline:
         
         print(f"Pipeline initialized. All directories will be relative to WORKING_DIR: {WORKING_DIR}")
 
-    def _run_cmd(self, cmd: List[str]):
+    def _run_cmd(self, cmd: List[str], ignore_error=False):
         cmd_str = " ".join(cmd)
         print(f"\n{'='*80}")
         print(f"Executing: {cmd_str}")
@@ -64,13 +64,15 @@ class MotifPipeline:
             subprocess.run(cmd, check=True, stdout=sys.stdout, stderr=sys.stderr)
         except subprocess.CalledProcessError as e:
             print(f"\n[ERROR] Command failed with exit code {e.returncode}")
-            # sys.exit(e.returncode)
+            if not ignore_error:
+                sys.exit(e.returncode)
 
     def _get_wandb_flags(self) -> List[str]:
         flags = [f"--with_wandb={self.cfg.with_wandb}"]
         if self.cfg.with_wandb:
             flags.append(f"--wandb_project={self.cfg.wandb_project}")
             flags.append(f"--wandb_dir={self.cfg.wandb_dir}")
+            flags.append(f"--wandb_mode={self.cfg.wandb_mode}")
             if self.cfg.wandb_user:
                 flags.append(f"--wandb_user={self.cfg.wandb_user}")
         return flags
@@ -82,7 +84,7 @@ class MotifPipeline:
             print(f"\n>>> Iteration {i}/{self.cfg.collection_iterations}: Training")
             
             train_cmd = [
-                "python", "-m", "scripts.train_minihack",
+                "python", "-m", "scripts.train_crafter",
                 f"--env={self.cfg.env}",
                 f"--experiment={self.cfg.baseline_experiment}",
                 f"--train_for_env_steps={self.cfg.steps_per_iteration}",
@@ -96,14 +98,14 @@ class MotifPipeline:
             print(f"\n>>> Iteration {i}/{self.cfg.collection_iterations}: Data Collection")
             
             enjoy_cmd = [
-                "python", "-m", "scripts.enjoy_minihack",
+                "python", "-m", "scripts.enjoy_crafter",
                 f"--env={self.cfg.env}",
                 f"--experiment={self.cfg.baseline_experiment}",
                 "--no_render",
                 f"--max_num_episodes={self.cfg.episodes_per_iteration}",
                 f"--training_iter={int((i * self.cfg.steps_per_iteration) / 1000)}k", 
             ]
-            self._run_cmd(enjoy_cmd)
+            self._run_cmd(enjoy_cmd, ignore_error=True)
 
     def run_step_annotation(self):
         print("\n--- Starting LLM Data Annotation ---")
@@ -114,9 +116,8 @@ class MotifPipeline:
             f"--llm_provider={self.cfg.llm_provider}",
             f"--model={self.cfg.llm_model}",
             f"--task={self.cfg.task}",
-            f"--dataset_size={self.cfg.dataset_size}",
-            "--blstats_keys"
-        ] + self.cfg.blstats_keys
+            f"--dataset_size={self.cfg.dataset_size}"
+        ]
         
         self._run_cmd(cmd)
 
@@ -128,9 +129,8 @@ class MotifPipeline:
             f"--data_dir={self.annotated_data_dir}",
             f"--env={self.cfg.env}",
             f"--epochs={self.cfg.reward_epochs}",
-            f"--device={self.cfg.device}",
-            "--blstats_keys"
-        ] + self.cfg.blstats_keys
+            f"--device={self.cfg.device}"
+        ]
         
         self._run_cmd(cmd)
 
@@ -138,7 +138,7 @@ class MotifPipeline:
         print("\n--- Starting Final RL Training with Intrinsic Rewards ---")
         
         cmd = [
-            "python", "-m", "scripts.train_minihack",
+            "python", "-m", "scripts.train_crafter",
             f"--env={self.cfg.env}",
             f"--experiment={self.cfg.final_experiment}",
             f"--train_for_env_steps={self.cfg.final_train_steps}",
@@ -150,9 +150,8 @@ class MotifPipeline:
             "--num_envs_per_worker=10",
             f"--device={self.cfg.device}",
             f"--min_gpu_mem={self.cfg.min_gpu_mem}",
-            f"--max_gpu_usage={self.cfg.max_gpu_usage}",
-            "--blstats_keys",
-        ] + self.cfg.blstats_keys + self._get_wandb_flags()
+            f"--max_gpu_usage={self.cfg.max_gpu_usage}"
+        ] + self._get_wandb_flags()
         
         self._run_cmd(cmd)
 
@@ -162,10 +161,7 @@ class MotifPipeline:
             
             print(f"\n--- Syncing Offline W&B Data from {target_dir} ---")
             
-            # export_api_key = ["export", f"WANDB_API_KEY={os.environ.get('WANDB_API_KEY')}"]
             cmd = ["wandb", "sync", target_dir]
-            
-            # self._run_cmd(export_api_key)
             self._run_cmd(cmd)
 
     def run_all(self):
@@ -180,7 +176,7 @@ class MotifPipeline:
             print("Skipping data collection, annotation, and reward model training.")
             self.run_step_final_rl()
             self.upload_wandb()
-            print("\nMotif Pipeline Completed Successfully!")
+            print("\nCrafter Pipeline Completed Successfully!")
             return
             
         if os.path.exists(preferences_path):
@@ -189,7 +185,7 @@ class MotifPipeline:
             self.run_step_train_reward_model()
             self.run_step_final_rl()
             self.upload_wandb()
-            print("\nMotif Pipeline Completed Successfully!")
+            print("\nCrafter Pipeline Completed Successfully!")
             return
             
         has_raw_data = False
@@ -206,7 +202,7 @@ class MotifPipeline:
             self.run_step_train_reward_model()
             self.run_step_final_rl()
             self.upload_wandb()
-            print("\nMotif Pipeline Completed Successfully!")
+            print("\nCrafter Pipeline Completed Successfully!")
             return
 
         print("\n--- Running Full Pipeline ---")
@@ -215,47 +211,22 @@ class MotifPipeline:
         self.run_step_train_reward_model()
         self.run_step_final_rl()
         self.upload_wandb()
-        print("\nMotif Pipeline Completed Successfully!")
+        print("\nCrafter Pipeline Completed Successfully!")
 
 if __name__ == "__main__":
-    ultimate_config = MotifConfig(
-        env="MiniHack-Room-Ultimate-15x15-v0",
-        baseline_experiment="ultimate-15x15",
-        final_experiment="ultimate-score-t+1-reward",
+    crafter_config = CrafterConfig(
+        env="CrafterReward-v1",
+        baseline_experiment="crafter-baseline",
+        final_experiment="crafter-int-diamond",
         
         collection_iterations=10,
         steps_per_iteration=100_000,
         episodes_per_iteration=100,
         
-        task="defaultgoal",
-        dataset_size=10_000,
-        
-        final_train_steps=1_000_000,
-        blstats_keys=["hitpoints", "score"],
-        
-        intrinsic_reward_coeff=0.1,
-        extrinsic_reward_coeff=0.0,
-
-        reward_epochs=10,
-
-        device="gpu",
-        with_wandb=True
-    )
-
-    river_config = MotifConfig(
-        env="MiniHack-River-v0",
-        baseline_experiment="river",
-        final_experiment="river-int-new-prompt",
-        
-        collection_iterations=10,
-        steps_per_iteration=100_000,
-        episodes_per_iteration=100,
-        
-        task="river",
-        dataset_size=10_000,
+        task="diamond",
+        dataset_size=100,
         
         final_train_steps=10_000_000,
-        blstats_keys=["x"],
         
         intrinsic_reward_coeff=0.1,
         extrinsic_reward_coeff=0.0,
@@ -265,8 +236,9 @@ if __name__ == "__main__":
         device="gpu",
         min_gpu_mem=3000,
     
-        with_wandb=True
+        with_wandb=True,
+        wandb_mode="online"
     )
     
-    pipeline = MotifPipeline(river_config)
+    pipeline = CrafterPipeline(crafter_config)
     pipeline.run_all()
