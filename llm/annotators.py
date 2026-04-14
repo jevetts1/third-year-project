@@ -18,11 +18,11 @@ class AnnotationIdx:
 
 class Annotator(ABC):
     @abstractmethod
-    def generate(self, prompts, system_prompt=None):
+    async def generate(self, prompts, system_prompt=None):
         pass
     
     @abstractmethod
-    def annotate_pairs(self, pairs, batch_size, task):
+    async def annotate_pairs(self, pairs, batch_size, task):
         pass
 
 class LLMAnnotator(Annotator):
@@ -43,11 +43,11 @@ class LLMAnnotator(Annotator):
         else:
             return AnnotationIdx.UNKNOWN
 
-    def generate(self, prompts: List[str], system_prompt: str) -> List[int]:
-        raw_responses = self.llm.generate(prompts, system_prompt)
+    async def generate(self, prompts: List[str], system_prompt: str) -> List[int]:
+        raw_responses = await self.llm.generate(prompts, system_prompt)
         return [self.parse_response(response) for response in raw_responses]
 
-    def annotate_pairs(
+    async def annotate_pairs(
         self, 
         obs_pairs, 
         save_path: str,
@@ -77,7 +77,7 @@ class LLMAnnotator(Annotator):
 
             formatted_prompts = [STATE_PROMPT.format(*obs_pair) for obs_pair in obs_llm_texts]
 
-            annotations.extend(self.generate(formatted_prompts, system_prompt))
+            annotations.extend(await self.generate(formatted_prompts, system_prompt))
             
             if i > 0 and (i // batch_size) % batch_checkpoint_interval == 0:
                 print("Checkpointing LLM annotations...")
@@ -98,11 +98,11 @@ class RandomAnnotator(Annotator):
     def parse_response(response) -> int:
         return random.randint(0, 2)
 
-    def generate(self, prompts, system_prompt=None):
+    async def generate(self, prompts, system_prompt=None):
         messages = [[{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}] for prompt in prompts]
         return [random.randint(0, 2) for _ in prompts]
 
-    def annotate_pairs(
+    async def annotate_pairs(
         self, 
         obs_pairs, 
         save_path: str,
@@ -131,7 +131,7 @@ class RandomAnnotator(Annotator):
 
             formatted_prompts = [STATE_PROMPT.format(*obs_pair) for obs_pair in obs_llm_texts]
 
-            annotations.extend(self.generate(formatted_prompts, system_prompt))
+            annotations.extend(await self.generate(formatted_prompts, system_prompt))
             
         with open(os.path.join(save_path, "preferences.npy"), "wb") as f:
             np.save(f, np.array(annotations))

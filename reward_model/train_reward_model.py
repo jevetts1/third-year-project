@@ -2,6 +2,7 @@ import sys
 import os
 import argparse
 import pickle
+import copy
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -80,19 +81,6 @@ def train_reward(cfg):
     device_str = "cuda" if cfg.device in ["gpu", "cuda"] and torch.cuda.is_available() else "cpu"
     device = torch.device(device_str)
     
-    # Note: If your Crafter env needs the Sample Factory wrapper to output dicts instead of flat images, 
-    # you may need to use `create_env` from sample_factory.envs.create_env instead of gym.make here.
-    import crafter
-    from custom_crafter.env_wrappers import CrafterGymnasiumWrapper
-    base_env = crafter.Env()
-    dummy_env = CrafterGymnasiumWrapper(base_env)
-    dummy_obs, _ = dummy_env.reset()
-
-    # Instantiate the Crafter version
-    reward_model = CrafterRewardEncoder(cfg, dummy_obs)
-    reward_model.to(device)
-
-    optimizer = torch.optim.Adam(reward_model.parameters(), lr=cfg.lr)
     loss_fn = lambda logprobs, target: -(target * logprobs).sum() / logprobs.shape[0]
 
     with open(os.path.join(WORKING_DIR, cfg.data_dir, "obs_pairs.pkl"), "rb") as f:
@@ -110,9 +98,58 @@ def train_reward(cfg):
     valid_mask = (preferences != 3)
     valid_indices = torch.nonzero(valid_mask).flatten().tolist()
 
-    # grab only raw observations, not dictionary versions
-    obs_pairs = [raw_obs_pairs[i]["obs"] for i in valid_indices]
+    obs_pairs = []
+    for i in valid_indices:
+        pair = raw_obs_pairs[i]
+        
+        # --- Safely Extract Agent 1 Data ---
+        obs1_raw = pair.get('inventory_lists', [{}, {}])[0]
+        if isinstance(obs1_raw, list) and len(obs1_raw) > 0: obs1_raw = obs1_raw[-1]
+        
+        # Fallback to 'obs' if inventory is empty (Artificial Dataset handling)
+        if not obs1_raw:  
+            fallback = pair.get('obs', [{}, {}])[0]
+            if isinstance(fallback, list) and len(fallback) > 0: fallback = fallback[-1]
+            if isinstance(fallback, dict): obs1_raw = fallback
+
+        ach1_raw = pair.get('achievements_lists', [{}, {}])[0]
+        if isinstance(ach1_raw, list) and len(ach1_raw) > 0: ach1_raw = ach1_raw[-1]
+        
+        # --- Safely Extract Agent 2 Data ---
+        obs2_raw = pair.get('inventory_lists', [{}, {}])[1]
+        if isinstance(obs2_raw, list) and len(obs2_raw) > 0: obs2_raw = obs2_raw[-1]
+        
+        if not obs2_raw:  
+            fallback = pair.get('obs', [{}, {}])[1]
+            if isinstance(fallback, list) and len(fallback) > 0: fallback = fallback[-1]
+            if isinstance(fallback, dict): obs2_raw = fallback
+
+        ach2_raw = pair.get('achievements_lists', [{}, {}])[1]
+        if isinstance(ach2_raw, list) and len(ach2_raw) > 0: ach2_raw = ach2_raw[-1]
+        
+        # Combine into the stats arrays expected by the encoder
+        stats1 = list(obs1_raw.values()) + list(ach1_raw.values())
+        stats2 = list(obs2_raw.values()) + list(ach2_raw.values())
+        
+        obs_pairs.append([
+            {"stats": np.array(stats1, dtype=np.float32)},
+            {"stats": np.array(stats2, dtype=np.float32)}
+        ])
+
     preferences = preferences[valid_mask]
+
+    if len(obs_pairs) == 0:
+        print("No valid preference pairs found!")
+        return
+
+    # Dynamically extract dummy_obs to avoid hardcoded shape mismatches
+    dummy_obs = obs_pairs[0][0]
+
+    # Instantiate the Crafter version
+    reward_model = CrafterRewardEncoder(cfg, dummy_obs)
+    reward_model.to(device)
+
+    optimizer = torch.optim.Adam(reward_model.parameters(), lr=cfg.lr)
 
     n_samples = len(obs_pairs)
     indices = np.random.permutation(n_samples)
@@ -129,6 +166,12 @@ def train_reward(cfg):
 
     print(f"Training on {len(train_obs)} samples, validating on {len(test_obs)} samples.")
 
+    # --- Early Stopping Setup ---
+    best_val_loss = float('inf')
+    best_model_state = None
+    patience = 5
+    epochs_without_improvement = 0
+
     for epoch in range(cfg.epochs):
         reward_model.train()
         train_loss = 0.0
@@ -139,7 +182,7 @@ def train_reward(cfg):
             obs_pair_batch = train_obs[i: i+cfg.batch_size]
             pref_batch = train_prefs[i: i+cfg.batch_size]
 
-            # forward_pair now processes images and stats directly
+            # forward_pair processes stats array
             rewards = reward_model.forward_pair(obs_pair_batch).squeeze(-1)
             
             labels = pref_batch.to(device=device, dtype=torch.float)
@@ -210,6 +253,24 @@ def train_reward(cfg):
               f"Train Loss: {avg_train_loss:.4f} | Train Acc: {avg_train_acc:.4f}\n"
               f"Val Loss:   {avg_val_loss:.4f} | Val Acc:   {avg_val_acc:.4f}")
 
+        # --- Early Stopping & Best Model Tracking ---
+        if avg_val_loss < best_val_loss:
+            best_val_loss = avg_val_loss
+            epochs_without_improvement = 0
+            best_model_state = copy.deepcopy(reward_model.state_dict())
+            print(f"New best validation loss! Saving model state (Val Loss: {best_val_loss:.4f})")
+        else:
+            epochs_without_improvement += 1
+            print(f"No improvement for {epochs_without_improvement} epoch(s).")
+            if epochs_without_improvement >= patience:
+                print(f"Early stopping triggered. Halting training after {epoch+1} epochs.")
+                break
+
+    # Load the best model weights back into the network before calculating quantiles and saving
+    if best_model_state is not None:
+        print(f"\nTraining complete. Loading best model (Val Loss: {best_val_loss:.4f}) for final save.")
+        reward_model.load_state_dict(best_model_state)
+
     reward_mean, reward_var = collect_train_norm_quantiles(cfg, reward_model, obs_pairs)
 
     save_path = os.path.join(WORKING_DIR, cfg.data_dir, "reward_model.pth")
@@ -230,5 +291,4 @@ def main():
 
 
 if __name__ == '__main__':
-    """python -m scripts.train_reward_model --data_dir=crafter_annotated_llm --env=CrafterReward-v1"""
     sys.exit(main())

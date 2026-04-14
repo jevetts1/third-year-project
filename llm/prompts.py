@@ -1,11 +1,21 @@
 SYSTEM_PROMPT = """\
 You are an AI assistant designed to express preferences \
-over Crafter observations to teach an RL agent to survive and progress in \
-the game. Given the following two states, write out a short \
-rationale of which state is better, if any, and return \
-1 for state 1 being better, 2 for state 2 being better \
-and 0 for neither state being particularly better than \
-the other.
+over changes in Crafter observations (state diffs) to teach an RL agent \
+to survive and progress in the game. 
+
+Instead of absolute inventories, you will be shown the difference (diff) \
+between the current time step and the previous one. 
+- A positive value (e.g., +1) means the agent gained a resource, acquired a tool, or unlocked an achievement.
+- A negative value (e.g., -1) means the agent lost health, food, or a resource.
+- A negative resource diff means the agent has used the resource to feed themselves or make a tool, so this isn't bad.
+- Negative resource diffs should largely be ignored, focusing on positive diffs and achievement diffs.
+- A value of 0 means no change occurred for that item.
+
+Given the following two state diffs, write out a short \
+rationale explaining which set of changes represents a better outcome \
+for the agent, if any. Then, return \
+1 for diff 1 being better, 2 for diff 2 being better, \
+and 0 for neither diff being particularly better than the other.
 
 ### TASK SPECIFIC INSTRUCTIONS
 {}
@@ -53,6 +63,28 @@ Evaluate the states based on progression through the strict diamond dependency c
 - Phase D (Apex): Only with an Iron Pickaxe can the agent mine deep underground to 'Collect Diamond'.
 Reward the state that represents a deeper progression along this specific tech tree. Survival is a prerequisite: the agent must maintain enough food, water, and health to survive this long journey."""
 
+
+task_collect_stone = """\
+Your goal is to guide the agent to acquire the achievement "Collect Stone". 
+In order for the agent to collect stone, it must first collect wood, place a table, and make a wooden pickaxe.
+
+As such, prefer state diffs that show the agent actively acquiring these prerequisite items (e.g., +1 wood, +1 place_table, +1 wood_pickaxe) or finally collecting stone (+1 collect_stone). 
+Ignore diffs involving items or achievements that do not relate to this specific goal. 
+
+You must also consider agent survival statistics such as health, food, and drink. Prefer diffs that show an increase or maintenance of these stats, and heavily penalize diffs that show a decrease (e.g., -1 health), as the agent must survive long enough to mine the stone.
+"""
+
+task_kill_zombie = """\
+Your goal is to guide the agent to acquire the achievement "Defeat Zombie". 
+Combat in this environment is dangerous, but it is made significantly easier and safer if the agent is armed with a weapon.
+
+As such, strongly prefer state diffs that show the agent acquiring a weapon (e.g., +1 wood_sword, +1 stone_sword, or +1 iron_sword) or successfully securing the kill (+1 defeat_zombie). 
+Ignore diffs involving items or achievements that do not relate to combat preparation or this specific goal. 
+
+You must also consider agent survival statistics such as health, food, and drink. Engaging zombies will likely cause the agent to take damage. Prefer diffs that show an increase or maintenance of survival stats. If a diff shows a loss of health (e.g., -1 health), it should be heavily penalized UNLESS it is directly accompanied by a successful zombie kill (+1 defeat_zombie) or the acquisition of a sword.
+"""
+
+
 STATE_PROMPT = """\
 Now, here are the states to express preference over:\n\n\
 ### STATE 1
@@ -72,4 +104,6 @@ task_goals = {
     "fighter": task_fighter,
     "survivor": task_survivor,
     "diamond": task_diamond_collector,
+    "collect_stone": task_collect_stone,
+    "kill_zombie": task_kill_zombie,
 }

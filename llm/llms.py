@@ -1,4 +1,5 @@
 import os
+import asyncio
 import concurrent.futures
 from abc import ABC, abstractmethod
 from typing import List
@@ -7,7 +8,7 @@ class BaseLLM(ABC):
     """Abstract base class for LLM providers."""
     
     @abstractmethod
-    def generate(self, prompts: List[str], system_prompt: str) -> List[str]:
+    async def generate(self, prompts: List[str], system_prompt: str) -> List[str]:
         """
         Takes a list of string prompts and a system prompt,
         returning a list of string responses.
@@ -34,14 +35,16 @@ class LocalLLM(BaseLLM):
             top_p=0.95,
         )
 
-    def generate(self, prompts: List[str], system_prompt: str) -> List[str]:
+    async def generate(self, prompts: List[str], system_prompt: str) -> List[str]:
         # Format messages according to vLLM's chat API requirements
         messages = [
             [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}] 
             for prompt in prompts
         ]
 
-        outputs = self.llm.chat(
+        # Run the synchronous vLLM call in a thread
+        outputs = await asyncio.to_thread(
+            self.llm.chat,
             messages=messages, 
             sampling_params=self.sampling_params, 
             use_tqdm=False
@@ -51,7 +54,7 @@ class LocalLLM(BaseLLM):
         return [output.outputs[0].text for output in outputs]
 
 class OpenAILLM(BaseLLM):
-    """LLM implementation utilizing OpenAI's API with concurrent requests."""
+    """LLM implementation utilizing OpenAI's API with asynchronous requests."""
     
     def __init__(
         self, 
@@ -60,16 +63,16 @@ class OpenAILLM(BaseLLM):
         api_key: str = None,
         base_url: str = None,
     ):
-        from openai import OpenAI
+        from openai import AsyncOpenAI
         
         # Falls back to OPENAI_API_KEY environment variable if api_key is None
-        self.client = OpenAI(api_key=api_key or os.environ.get("OPENAI_API_KEY"), base_url=base_url)
+        self.client = AsyncOpenAI(api_key=api_key or os.environ.get("OPENAI_API_KEY"), base_url=base_url)
         self.model_name = model_name
         self.max_workers = max_workers
 
-    def _generate_single(self, prompt: str, system_prompt: str) -> str:
+    async def _generate_single(self, prompt: str, system_prompt: str) -> str:
         """Helper method to make a single API call."""
-        response = self.client.chat.completions.create(
+        response = await self.client.chat.completions.create(
             model=self.model_name,
             messages=[
                 {"role": "system", "content": system_prompt},
@@ -81,12 +84,10 @@ class OpenAILLM(BaseLLM):
         )
         return response.choices[0].message.content
 
-    def generate(self, prompts: List[str], system_prompt: str) -> List[str]:
-        results = []
+    async def generate(self, prompts: List[str], system_prompt: str) -> List[str]:
+        # Create tasks for all prompts
+        tasks = [self._generate_single(p, system_prompt) for p in prompts]
         
-        with concurrent.futures.ThreadPoolExecutor(max_workers=self.max_workers) as executor:
-            futures = [executor.submit(self._generate_single, p, system_prompt) for p in prompts]
-            for future in futures:
-                results.append(future.result())
-                
+        # Gather all results concurrently
+        results = await asyncio.gather(*tasks)
         return results
