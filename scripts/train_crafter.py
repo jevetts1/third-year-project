@@ -68,7 +68,7 @@ def custom_env_override_defaults(parser):
         num_workers=8, 
         num_learners=4, 
         env="",
-        train_dir=os.path.join(WORKING_DIR, "./train_dir_crafter")
+        train_dir=os.path.join(WORKING_DIR, "train_dir")
     )
 
 

@@ -990,6 +990,7 @@ class Learner(Configurable):
 
         return normalized_obs
 
+    # Added for Motif Intrinsic rewards
     def _compute_obs_diffs(self, buff, batch_size, time_steps):
         """
         Computes the difference between obs[t+1] and obs[t] for all keys in the buffer.
@@ -1000,16 +1001,11 @@ class Learner(Configurable):
         for k, v in buff["obs"].items():
             feature_shape = v.shape[2:]
             
-            # v[:, 1:] are the states AFTER the action (t+1)
-            # v[:, :-1] are the states BEFORE the action (t)
             obs_next = v[:, 1:]
             obs_curr = v[:, :-1]
             
-            # CRITICAL: Cast to float32 before subtracting to prevent uint8 underflow 
-            # (e.g. going from 0 wood to 1 wood shouldn't cause an overflow error)
             diff = obs_next.float() - obs_curr.float()
             
-            # Reshape to match the exact dimensions your learner expects
             obs_diff[k] = diff.reshape((batch_size * time_steps,) + feature_shape)
             
         return obs_diff
