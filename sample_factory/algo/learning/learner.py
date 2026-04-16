@@ -990,6 +990,33 @@ class Learner(Configurable):
 
         return normalized_obs
 
+
+    # Added for Motif Intrinsic rewards
+    def _compute_obs_diffs(self, buff, batch_size, time_steps):
+        """
+        Directly extracts and reshapes 'message' and 'msg_counts' (absolute state) 
+        and computes the difference for 'blstats' (obs[t+1] - obs[t]).
+        Returns a dictionary of tensors reshaped to (batch_size * time_steps, *feature_shape).
+        """
+        obs_diff = {}
+        
+        for key in ["message", "msg_count"]:
+            val = buff["obs"][key]
+            val_shape = val.shape[2:]
+            obs_diff[key] = val[:, 1:].reshape((batch_size * time_steps,) + val_shape)
+            
+        blstats = buff["obs"]["blstats"]
+        blstats_shape = blstats.shape[2:]
+        
+        blstats_next = blstats[:, 1:].float()
+        blstats_curr = blstats[:, :-1].float()
+        
+        diff = blstats_next - blstats_curr
+        
+        obs_diff["blstats"] = diff.reshape((batch_size * time_steps,) + blstats_shape)
+            
+        return obs_diff
+
     def _prepare_batch(self, batch: TensorDict) -> Tuple[TensorDict, int, int]:
         with torch.no_grad():
             # create a shallow copy so we can modify the dictionary
@@ -1051,9 +1078,11 @@ class Learner(Configurable):
                 obs_for_reward = {}
                 
                 # Reshape observation keys to match buffer shape
-                for k, v in buff["obs"].items():
-                    feature_shape = buff["obs"][k].shape[2:]
-                    obs_for_reward[k] = v[:, 1:].reshape((batch_size * time_steps,) + feature_shape)
+                #for k, v in buff["obs"].items():
+                #    feature_shape = buff["obs"][k].shape[2:]
+                #    obs_for_reward[k] = v[:, 1:].reshape((batch_size * time_steps,) + feature_shape)
+                
+                obs_for_reward = self._compute_obs_diffs(buff, batch_size, time_steps)
                 
                 intrinsic_rewards = self.reward_model.forward_batch_time(obs_for_reward)
 

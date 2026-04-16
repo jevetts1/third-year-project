@@ -62,6 +62,7 @@ def add_extra_params(parser):
     parser.add_argument("--training_iter", type=str, default="0", help="Current training iteration for saving files.")
     parser.add_argument("--blstats_keys", nargs="+", type=str, default=None, help="Keys to use in blstats processing.")
     parser.add_argument("--sent_emb_model", type=str, default="sentence-transformers/sentence-t5-base", help="Name of sentence embedding model.")
+    parser.add_argument("--wandb_mode", type=str, default="offline")
 
 def custom_env_override_defaults(parser):
     parser.set_defaults(encoder_conv_architecture="minihack", num_workers=8, num_learners=4, train_dir=os.environ.get("DEFAULT_TRAIN_DIR", "./train_dir"))

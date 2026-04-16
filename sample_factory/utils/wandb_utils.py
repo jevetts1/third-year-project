@@ -45,7 +45,7 @@ def init_wandb(cfg):
             resume="allow",
             settings=wandb.Settings(start_method="fork"),
             dir=wandb_dir(cfg, True),
-            mode="offline",
+            mode=cfg.wandb_mode,
         )
 
     log.debug("Initializing WandB...")

@@ -2,6 +2,7 @@ import sys
 import os
 import argparse
 import pickle
+import copy
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -78,7 +79,9 @@ def collect_train_norm_quantiles(cfg, reward_model, obs_pairs):
 
 
 def train_reward(cfg):                                
-    device = torch.device("cuda" if cfg.device == "gpu" and torch.cuda.is_available() else "cpu")
+    # Updated to safely catch "cuda" or "gpu" strings
+    device_str = "cuda" if cfg.device in ["gpu", "cuda"] and torch.cuda.is_available() else "cpu"
+    device = torch.device(device_str)
     
     dummy_env = gym.make(cfg.env)
     dummy_obs, _ = dummy_env.reset()
@@ -121,6 +124,12 @@ def train_reward(cfg):
     test_prefs = preferences[test_idx]
 
     print(f"Training on {len(train_obs)} samples, validating on {len(test_obs)} samples.")
+
+    # --- Early Stopping Setup ---
+    best_val_loss = float('inf')
+    best_model_state = None
+    patience = 5
+    epochs_without_improvement = 0
 
     for epoch in range(cfg.epochs):
         reward_model.train()
@@ -202,6 +211,24 @@ def train_reward(cfg):
               f"Train Loss: {avg_train_loss:.4f} | Train Acc: {avg_train_acc:.4f}\n"
               f"Val Loss:   {avg_val_loss:.4f} | Val Acc:   {avg_val_acc:.4f}")
 
+        # --- Early Stopping & Best Model Tracking ---
+        if avg_val_loss < best_val_loss:
+            best_val_loss = avg_val_loss
+            epochs_without_improvement = 0
+            best_model_state = copy.deepcopy(reward_model.state_dict())
+            print(f"New best validation loss! Saving model state (Val Loss: {best_val_loss:.4f})")
+        else:
+            epochs_without_improvement += 1
+            print(f"No improvement for {epochs_without_improvement} epoch(s).")
+            if epochs_without_improvement >= patience:
+                print(f"Early stopping triggered. Halting training after {epoch+1} epochs.")
+                break
+
+    # Load the best model weights back into the network before calculating quantiles and saving
+    if best_model_state is not None:
+        print(f"\nTraining complete. Loading best model (Val Loss: {best_val_loss:.4f}) for final save.")
+        reward_model.load_state_dict(best_model_state)
+
     reward_mean, reward_var = collect_train_norm_quantiles(cfg, reward_model, obs_pairs)
 
     save_path = os.path.join(WORKING_DIR, cfg.data_dir, "reward_model.pth")
@@ -216,8 +243,8 @@ def train_reward(cfg):
 
 def main():
     cfg = parse_args()
-    if cfg.device == "gpu":
-        setup_free_gpus(1, 5000)
+    if cfg.device in ["gpu", "cuda"]:
+        setup_free_gpus(num_gpus=1, min_memory_threshold_mb=5000, max_usage_threshold=50)
     train_reward(cfg)
 
 

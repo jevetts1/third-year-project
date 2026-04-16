@@ -5,7 +5,7 @@ import pickle
 from copy import deepcopy
 from collections import defaultdict
     
-class ObsSavingWrapper(gym.Wrapper):
+class ObsSavingWrapperOld(gym.Wrapper):
     def __init__(self, env, save_dir, training_iter):
         super().__init__(env)
         self.collected_obs = []
@@ -24,6 +24,50 @@ class ObsSavingWrapper(gym.Wrapper):
         # only collect observations with messages
         if not done and np.any(obs["message"]):
             self.collected_obs.append(deepcopy(obs))
+
+        return obs, reward, done, truncated, info
+    
+    def close(self):
+        with open(self.save_file_path, "wb") as f:
+            pickle.dump(self.collected_obs, f)
+
+        self.env.close()
+
+
+class ObsSavingWrapper(gym.Wrapper):
+    def __init__(self, env, save_dir, training_iter):
+        super().__init__(env)
+        self.collected_obs = []
+        self.save_file_path = os.path.join(save_dir, f"iter_{training_iter}.pkl")
+        self.prev_obs = None
+
+        if not os.path.exists(save_dir):
+            os.makedirs(save_dir)
+
+    def reset(self, **kwargs):
+        obs, info = self.env.reset(**kwargs)
+        # Store the initial observation to compute the first diff
+        self.prev_obs = deepcopy(obs)
+        return obs, info
+
+    def step(self, action):
+        obs, reward, done, truncated, info = self.env.step(action)
+        
+        # only collect observations with messages
+        if not done and np.any(obs["message"]):
+            diff_obs = {}
+            for key, value in obs.items():
+                # Only perform diff on blstats
+                if key == "blstats":
+                    # Cast to int32 before subtracting to prevent uint8 underflow
+                    diff_obs[key] = value.astype(np.int32) - self.prev_obs[key].astype(np.int32)
+                else:
+                    diff_obs[key] = deepcopy(value)
+                    
+            self.collected_obs.append(diff_obs)
+
+        # Always update prev_obs for the next step's calculation
+        self.prev_obs = deepcopy(obs)
 
         return obs, reward, done, truncated, info
     
