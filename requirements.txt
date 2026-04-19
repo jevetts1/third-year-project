@@ -1,5 +1,6 @@
 minihack
 sample-factory
-vllm
 python-dotenv
 wandb
+pandas
+sentence_transformers
