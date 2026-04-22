@@ -108,10 +108,15 @@ def generate_obs_pairs_from_dir(data_dir, dataset_size=80_000, blstats_keys=None
                 transform_blstats(obs_1["blstats"], keys=blstats_keys), 
                 transform_blstats(obs_2["blstats"], keys=blstats_keys)
             ],
+            "message_lists": [
+                obs_1["message"],
+                obs_2["message"]
+            ],
             "msg_strs": [
                 transform_message(obs_1["message"]), 
                 transform_message(obs_2["message"])
             ],
+            
         })
     
     return pairs

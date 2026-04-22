@@ -170,49 +170,13 @@ class RunningMeanStd(object):
         self.count = new_count
 
 
-import torch
-from torch import nn
-import numpy as np
-import gymnasium as gym
-
-from sample_factory.model.encoder import Encoder
-from dataset_generation.generate_dataset import transform_blstats, transform_message
-
 class RewardEncoder(Encoder):
     def __init__(self, cfg, obs_space):
         super().__init__(cfg)
-        
-        self.msg_max_len = obs_space["message"].shape[0] if "message" in obs_space else 256
-        message_dim = 32
-        
-        self.message_embedding = nn.Embedding(500, message_dim, padding_idx=0)
-
-        self.message_cnn_features = nn.Sequential(
-            nn.Conv1d(message_dim, 64, kernel_size=7),
-            nn.ReLU(),
-            nn.MaxPool1d(kernel_size=3, stride=3),
-            nn.Conv1d(64, 64, kernel_size=7),
-            nn.ReLU(),
-            nn.MaxPool1d(kernel_size=3, stride=3),
-            nn.Conv1d(64, 64, kernel_size=3),
-            nn.ReLU(),
-            nn.Conv1d(64, 64, kernel_size=3),
-            nn.ReLU(),
-            nn.Conv1d(64, 64, kernel_size=3),
-            nn.ReLU(),
-            nn.Conv1d(64, 64, kernel_size=3),
-            nn.ReLU(),
-            nn.MaxPool1d(kernel_size=3, stride=3),
-            nn.Flatten(),
-        )
-
-        with torch.no_grad():
-            dummy_msg = torch.zeros(1, message_dim, self.msg_max_len)
-            out_msg_size = self.message_cnn_features(dummy_msg).shape[1]
-
         dummy_stats = np.zeros(obs_space["blstats"].shape)
         transformed_blstats = transform_blstats(dummy_stats, keys=cfg.blstats_keys)
         stats_dim = transformed_blstats.shape[0]
+        message_dim = 256
 
         self.stats_mlp = nn.Sequential(
             nn.Linear(stats_dim, 64),
@@ -222,49 +186,32 @@ class RewardEncoder(Encoder):
         )
 
         self.message_mlp_head = nn.Sequential(
-            nn.Linear(out_msg_size, 128),
+            nn.Linear(message_dim, 128),
             nn.ReLU(),
             nn.Linear(128, 128),
             nn.ReLU(),
         )
 
-        total_concat_size = 128 + 64 
+        total_concat_size = 128 + 64 # concat stats and message mlps
 
         self.reward_fn = nn.Sequential(
             nn.ReLU(),
             nn.Linear(total_concat_size, 1),
         )
 
+        
         self.device = "cuda" if cfg.device == "gpu" else "cpu"
         self.to(self.device)
 
-    def load_state_dict(self, state_dict, strict=False):
-        return super().load_state_dict(state_dict, strict=False)
-
-    def _strs_to_tensor(self, msg_strs):
-        B = len(msg_strs)
-        tensor = torch.zeros((B, self.msg_max_len), dtype=torch.long, device=self.device)
-        
-        for i, s in enumerate(msg_strs):
-            byte_vals = [ord(c) for c in str(s)[:self.msg_max_len]]
-            if byte_vals:
-                tensor[i, :len(byte_vals)] = torch.tensor(byte_vals, dtype=torch.long, device=self.device)
-                
-        return tensor
-
     def forward(self, obs_dict):
-        msg_strs = obs_dict["msg_strs"]
-        if isinstance(msg_strs, np.ndarray):
-            msg_strs = msg_strs.tolist()
-            
-        message = self._strs_to_tensor(msg_strs)
-        message = message.clamp(0, self.message_embedding.num_embeddings - 1)
-        
-        m_emb = self.message_embedding(message).permute(0, 2, 1)
-        m_feats = self.message_cnn_features(m_emb)
-        msg_out = self.message_mlp_head(m_feats)
 
-        stats_data = torch.tensor(obs_dict["stats_lists"], device=self.device, dtype=torch.float)
+        message_data = np.array(obs_dict["message_lists"])
+        stats_data = np.array(obs_dict["stats_lists"])
+        
+        message_data = torch.from_numpy(message_data).to(device=self.device, dtype=torch.float)
+        msg_out = self.message_mlp_head(message_data)
+
+        stats_data = torch.from_numpy(stats_data).to(device=self.device, dtype=torch.float)
         stats_out = self.stats_mlp(stats_data)
 
         x = torch.cat([msg_out, stats_out], dim=-1)
@@ -273,13 +220,16 @@ class RewardEncoder(Encoder):
         return x
 
     def forward_pair(self, obs_pair_dict: list):
+        """
+        For pair preferences, pass two observations. For batched, pass `batch_size` observations.
+        """
         B = len(obs_pair_dict)
         
-        msg_strs = np.array([obs_pair["msg_strs"] for obs_pair in obs_pair_dict]).reshape(-1)
+        message_data = np.array([obs_pair["message_lists"] for obs_pair in obs_pair_dict]).reshape(-1)
         stats_data = np.array([obs_pair["stats_lists"] for obs_pair in obs_pair_dict]).reshape(B * 2, -1)
         
         obs_dict = {
-            "msg_strs": msg_strs,
+            "message_lists": message_data,
             "stats_lists": stats_data
         }
 
@@ -288,20 +238,23 @@ class RewardEncoder(Encoder):
         return x.reshape(B, 2, -1)
 
     def forward_batch_time(self, obs_dict):
+        """
+        Takes obs_dict, which is a dict of str: np arrays.
+        """
         messages = obs_dict["message"].detach().cpu().numpy()
         blstats = obs_dict["blstats"].detach().cpu().numpy()
         
         B = messages.shape[0]
 
-        msg_strs = []
+        message_lists = []
         stats_lists = []
 
         for i in range(B):
-            msg_strs.append(transform_message(messages[i]))
+            message_lists.append(messages[i])
             stats_lists.append(transform_blstats(blstats[i], keys=self.cfg.blstats_keys))
             
         transformed_dict = {
-            "msg_strs": msg_strs,
+            "message_lists": message_lists,
             "stats_lists": stats_lists
         }
          
