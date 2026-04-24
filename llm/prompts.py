@@ -74,6 +74,33 @@ Ignore diffs involving items or achievements that do not relate to this specific
 You must also consider agent survival statistics such as health, food, and drink. Prefer diffs that show an increase or maintenance of these stats, and heavily penalize diffs that show a decrease (e.g., -1 health), as the agent must survive long enough to mine the stone.
 """
 
+task_collect_iron = """\
+Your goal is to guide the agent to acquire the achievement "Collect Iron". 
+In order for the agent to collect stone, it must first collect wood, place a table, make a wooden pickaxe, collect stone, make a stone pickaxe and then collect iron.
+
+As such, prefer state diffs that show the agent actively acquiring these prerequisite items (e.g., +1 wood, +1 place_table, +1 wood_pickaxe) or finally collecting stone (+1 collect_stone). 
+Ignore diffs involving items or achievements that do not relate to this specific goal. 
+
+You must also consider agent survival statistics such as health, food, and drink. Prefer diffs that show an increase or maintenance of these stats, and heavily penalize diffs that show a decrease (e.g., -1 health), as the agent must survive long enough to mine the iron.
+"""
+
+task_collect_diamond= """\
+Your goal is to guide the agent to acquire the achievement "Collect Diamond". To obtain this achievement, the agent must first:
+1. Collect wood
+2. Place table
+3. Create wood pickaxe
+4. Collect stone
+5. Create stone pickaxe
+6. Collect iron
+7. Create iron pickaxe
+8. Collect diamond
+
+As such, prefer state diffs that show the agent actively acquiring prerequisite items or finally collecting diamond. 
+Ignore diffs involving items or achievements that do not relate to this specific goal. 
+
+You must also consider agent survival statistics such as health, food, and drink. Prefer diffs that show an increase or maintenance of these stats, and heavily penalize diffs that show a decrease (e.g., -1 health), as the agent must survive long enough to mine the diamond.
+"""
+
 task_kill_zombie = """\
 Your goal is to guide the agent to acquire the achievement "Defeat Zombie". 
 Combat in this environment is dangerous, but it is made significantly easier and safer if the agent is armed with a weapon.
@@ -84,6 +111,15 @@ Ignore diffs involving items or achievements that do not relate to combat prepar
 You must also consider agent survival statistics such as health, food, and drink. Engaging zombies will likely cause the agent to take damage. Prefer diffs that show an increase or maintenance of survival stats. If a diff shows a loss of health (e.g., -1 health), it should be heavily penalized UNLESS it is directly accompanied by a successful zombie kill (+1 defeat_zombie) or the acquisition of a sword.
 """
 
+task_completionist = """\
+Your goal is to guide the agent to become an ultimate completionist, maximizing its overall score by acquiring ALL available achievements. Because some achievements require long, complex dependency chains, you must prioritize deeper, more difficult milestones while ensuring the agent sustains itself long enough to reach them.
+
+Evaluate the state diffs based on these strict priorities:
+- Deep Tech Tree Progression: Strongly prefer diffs that unlock advanced or terminal achievements (e.g., +1 collect_diamond, +1 defeat_skeleton, +1 make_iron_pickaxe, +1 place_furnace). These are significantly more valuable and difficult to obtain than early-game achievements (e.g., +1 collect_wood, +1 place_table).
+- Survival as a Foundation: The agent cannot complete the tech tree if it starves or dies. Reward diffs that increase or maintain vitals (health, food, drink, energy). Heavily penalize diffs that show a decrease in health (e.g., -1 health) UNLESS the damage was a necessary trade-off accompanied by a difficult combat achievement (+1 defeat_zombie) or the acquisition of advanced resources.
+- Continuous Accumulation: Any positive diff showing the acquisition of tools, weapons, or raw materials (+1 stone, +1 coal, +1 iron, +1 sword) is good, as continuous hoarding is necessary for later progression. 
+- Sustainable Living: Actions that secure long-term survival, such as establishing food sources (+1 place_plant, +1 eat_cow) and resting (+1 wake_up), should be heavily favored, as they buy the agent the time required to safely mine deep underground.
+"""
 
 STATE_PROMPT = """\
 Now, here are the states to express preference over:\n\n\
@@ -105,5 +141,7 @@ task_goals = {
     "survivor": task_survivor,
     "diamond": task_diamond_collector,
     "collect_stone": task_collect_stone,
+    "collect_diamond": task_collect_diamond,
     "kill_zombie": task_kill_zombie,
+    "completionist": task_completionist,
 }

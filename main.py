@@ -170,7 +170,7 @@ class CrafterPipeline:
             f"--reward_model_path={self.annotated_data_dir}",
             f"--intrinsic_reward={self.cfg.intrinsic_reward_coeff}",
             f"--extrinsic_reward={self.cfg.extrinsic_reward_coeff}",
-            "--num_workers=8",
+            "--num_workers=12",
             "--num_envs_per_worker=10",
             f"--device={self.cfg.device}",
             f"--min_gpu_mem={self.cfg.min_gpu_mem}",
@@ -181,17 +181,14 @@ class CrafterPipeline:
 
     def upload_wandb(self, run_idx: int):
         if self.cfg.with_wandb:
-            experiment_name = f"{self.cfg.final_experiment}_{run_idx}" if self.cfg.num_runs > 1 else self.cfg.final_experiment
-            run_name = f"{self.cfg.wandb_run_name}_{run_idx}" if self.cfg.num_runs > 1 else self.cfg.wandb_run_name
-            target_dir = os.path.join(self.cfg.train_dir, experiment_name, ".summary/0")
+            target_dir = os.path.join(WORKING_DIR, "wandb", "latest-run")
             
             print(f"\n--- Syncing Offline W&B Data from {target_dir} ---")
             
-            cmd = ["wandb", "sync", target_dir, f"--id={run_name}"]
+            cmd = ["wandb", "sync", target_dir]
             self._run_cmd(cmd)
 
     def _execute_final_runs(self):
-        """Finds the latest run directory and resumes from there, skipping completed runs."""
         start_run = 1
         for i in range(self.cfg.num_runs, 0, -1):
             experiment_name = f"{self.cfg.final_experiment}_{i}" if self.cfg.num_runs > 1 else self.cfg.final_experiment
@@ -206,7 +203,8 @@ class CrafterPipeline:
 
         for i in range(start_run, self.cfg.num_runs + 1):
             self.run_step_final_rl(run_idx=i)
-            self.upload_wandb(run_idx=i)
+            if self.cfg.wandb_mode == "offline":
+                self.upload_wandb(run_idx=i)
 
     def run_all(self):
         full_raw_dir = os.path.join(WORKING_DIR, self.raw_data_dir)
@@ -215,7 +213,6 @@ class CrafterPipeline:
         reward_model_path = os.path.join(full_annotated_dir, "reward_model.pth")
         preferences_path = os.path.join(full_annotated_dir, "preferences.npy")
 
-        # Check for completed reward model
         if os.path.exists(reward_model_path):
             print(f"\n[SKIP] Found existing reward model at {reward_model_path}")
             print("Skipping data generation, annotation, and reward model training.")
@@ -223,7 +220,6 @@ class CrafterPipeline:
             print("\nCrafter Pipeline Completed Successfully!")
             return
             
-        # Check for completed LLM annotations
         if os.path.exists(preferences_path):
             print(f"\n[SKIP] Found existing LLM annotations at {preferences_path}")
             print("Skipping data collection and annotation.")
@@ -232,7 +228,6 @@ class CrafterPipeline:
             print("\nCrafter Pipeline Completed Successfully!")
             return
             
-        # Data Generation or Collection
         has_raw_data = False
         if os.path.exists(full_raw_dir):
             for root, _, files in os.walk(full_raw_dir):
@@ -249,49 +244,40 @@ class CrafterPipeline:
             else:
                 self.run_step_collection()
 
-        # Proceed with Annotation and Training
         self.run_step_annotation()
         self.run_step_train_reward_model()
         self._execute_final_runs()
         print("\nCrafter Pipeline Completed Successfully!")
 
     def run_random_baseline(self):
-        print("\n--- Starting Super-Fast Random Agent Baseline ---")
+        print("\n--- Starting Random Agent Baseline ---")
         
         experiment_name = f"{self.cfg.env}_random_baseline"
         
         cmd = [
-            "python", "-m", "scripts.train_crafter", # Or train_minihack
+            "python", "-m", "scripts.train_crafter",
             f"--env={self.cfg.env}",
             f"--experiment={experiment_name}",
             f"--train_for_env_steps={self.cfg.final_train_steps}",
-            
-            # --- The Lobotomy Flags (Make it fast and random) ---
             "--learning_rate=0.0",
-            "--exploration_loss_coeff=10.0", # Force maximum entropy (random actions)
-            "--num_epochs=1",                # Skip optimization time
-            "--num_batches_per_epoch=1",     # Skip optimization time
-            "--encoder_mlp_layers=[16]",     # Tiny brain = fast forward pass
-            "--encoder_conv_mlp_layers=[16]",
+            "--exploration_loss_coeff=10.0", 
+            "--num_epochs=1",
+            "--encoder_mlp_layers=1",     
+            "--encoder_conv_mlp_layers=1",
             "--rnn_size=16",                 
-            
-            # --- Standard System Flags ---
-            "--num_workers=8",
+            "--num_workers=4",
             "--num_envs_per_worker=10",
             f"--device={self.cfg.device}",
         ] + self._get_wandb_flags()
         
-        # Override the run name for wandb
-        wandb_override = [flag for flag in cmd if not flag.startswith("--wandb_run_name")]
-        wandb_override.append(f"--wandb_run_name=random_baseline_{self.cfg.env}")
-        
-        self._run_cmd(wandb_override, ignore_error=True)
+        self._run_cmd(cmd, ignore_error=True)
         
         if self.cfg.with_wandb:
-            target_dir = os.path.join(self.cfg.train_dir, experiment_name, ".summary/0")
-            print(f"\n--- Syncing Offline W&B Data from {target_dir} ---")
-            sync_cmd = ["wandb", "sync", target_dir, f"--id=random_baseline_{self.cfg.env}"]
-            self._run_cmd(sync_cmd)
+            if self.cfg.wandb_mode == "offline":
+                target_dir = os.path.join(WORKING_DIR, "wandb", "latest-run")
+                print(f"\n--- Syncing Offline W&B Data from {target_dir} ---")
+                sync_cmd = ["wandb", "sync", target_dir, f"--id=random_baseline_{self.cfg.env}"]
+                self._run_cmd(sync_cmd)
 
 if __name__ == "__main__":
     crafter_config_zombie = CrafterConfig(
@@ -299,10 +285,10 @@ if __name__ == "__main__":
         raw_data_dir="crafter_kill_zombie_diff",
         annotated_data_dir="crafter_kill_zombie_diff",
 
-        final_experiment="crafter_kill_zombie_int_diff",
+        final_experiment="kill_zombie_int_ext_diff",
         
-        num_runs=3,
-        wandb_run_name="kill_zombie_int_diff",
+        num_runs=2,
+        wandb_run_name="kill_zombie_int_ext_diff",
         
         collection_iterations=10,
         steps_per_iteration=100_000,
@@ -314,11 +300,11 @@ if __name__ == "__main__":
         final_train_steps=10_000_000,
         
         intrinsic_reward_coeff=0.1,
-        extrinsic_reward_coeff=0.0,
+        extrinsic_reward_coeff=0.1,
 
         reward_epochs=30,
 
-        device="gpu",
+        device="cpu",
         min_gpu_mem=3000,
     
         with_wandb=True,
@@ -332,10 +318,10 @@ if __name__ == "__main__":
         raw_data_dir="crafter_collect_stone_diff",
         annotated_data_dir="crafter_collect_stone_diff",
 
-        final_experiment="collect_stone_int_ext_diff",
+        final_experiment="collect_stone_int_diff",
         
         num_runs=3,
-        wandb_run_name="collect_stone_int_ext_diff",
+        wandb_run_name="collect_stone_int_diff",
         
         collection_iterations=10,
         steps_per_iteration=100_000,
@@ -347,17 +333,45 @@ if __name__ == "__main__":
         final_train_steps=10_000_000,
         
         intrinsic_reward_coeff=0.1,
-        extrinsic_reward_coeff=0.1,
+        extrinsic_reward_coeff=0.0,
 
         reward_epochs=30,
 
-        device="gpu",
+        device="cpu",
         min_gpu_mem=3000,
     
         with_wandb=True,
 
         use_artificial_dataset=True,
         artificial_dataset_size=10_000,
+    )
+
+    crafter_config_completionist = CrafterConfig(
+        env="CrafterReward-v1",
+        raw_data_dir="crafter_completionist",
+        annotated_data_dir="crafter_completionist",
+
+        final_experiment="collect_completionist_int",
+
+        use_artificial_dataset=True,
+        artificial_dataset_size=10_000,
+        
+        num_runs=3,
+        wandb_run_name="collect_completionist_int",
+        
+        task="completionist",
+        dataset_size=10_000,
+        
+        final_train_steps=10_000_000,
+        
+        intrinsic_reward_coeff=0.1,
+        extrinsic_reward_coeff=0.0,
+
+        reward_epochs=30,
+
+        device="cpu",
+    
+        with_wandb=True,
     )
 
     crafter_config_ext = CrafterConfig(
@@ -367,7 +381,7 @@ if __name__ == "__main__":
 
         final_experiment="ext",
         
-        num_runs=3,
+        num_runs=2,
         wandb_run_name="ext",
         
         collection_iterations=10,
@@ -384,14 +398,16 @@ if __name__ == "__main__":
 
         reward_epochs=30,
 
-        device="gpu",
+        device="cpu",
         min_gpu_mem=3000,
     
         with_wandb=True,
+        wandb_mode="online",
 
         use_artificial_dataset=True,
         artificial_dataset_size=10_000,
     )
     
-    pipeline = CrafterPipeline(crafter_config_ext)
+    pipeline = CrafterPipeline(crafter_config_completionist)
     pipeline.run_all()
+    # pipeline.run_random_baseline()
