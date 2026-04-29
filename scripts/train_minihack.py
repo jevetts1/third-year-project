@@ -28,7 +28,7 @@ def make_minihack_encoder(cfg: Config, obs_space: ObsSpace):
     return MiniHackEncoder(cfg, obs_space)
 
 def make_minihack_env(full_env_name: str, cfg: Config, env_config, render_mode: Optional[str] = None, evaluation: bool = False):
-    env = gym.make(full_env_name, render_mode=render_mode)
+    env = gym.make(full_env_name, render_mode=render_mode, observation_keys=["blstats", "glyphs", "message", "glyphs_crop"] )
 
     if evaluation:
         save_dir = os.path.join(WORKING_DIR, cfg.experiment)

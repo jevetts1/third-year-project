@@ -44,7 +44,7 @@ class MotifConfig:
     max_gpu_usage: float = 50
 
     with_wandb: bool = True
-    wandb_project: str = "motif-nethack"
+    wandb_project: str = "motif-minihack"
     wandb_user: str = "" 
     wandb_dir: str = WORKING_DIR
     wandb_mode: str = "offline"
@@ -94,9 +94,10 @@ class MotifPipeline:
                 f"--env={self.cfg.env}",
                 f"--experiment={self.raw_data_dir}",
                 f"--train_for_env_steps={self.cfg.steps_per_iteration}",
-                "--num_workers=8",
+                "--num_workers=4",
                 "--num_envs_per_worker=10",
                 "--with_wandb=False",
+                f"--device={self.cfg.device}",
             ]
             
             self._run_cmd(train_cmd)
@@ -110,6 +111,7 @@ class MotifPipeline:
                 "--no_render",
                 f"--max_num_episodes={self.cfg.episodes_per_iteration}",
                 f"--training_iter={int((i * self.cfg.steps_per_iteration) / 1000)}k", 
+                f"--device={self.cfg.device}",
             ]
             self._run_cmd(enjoy_cmd, ignore_error=True)
 
@@ -157,7 +159,7 @@ class MotifPipeline:
             f"--reward_model_path={self.annotated_data_dir}",
             f"--intrinsic_reward={self.cfg.intrinsic_reward_coeff}",
             f"--extrinsic_reward={self.cfg.extrinsic_reward_coeff}",
-            "--num_workers=12",
+            "--num_workers=4",
             "--num_envs_per_worker=10",
             f"--device={self.cfg.device}",
             f"--min_gpu_mem={self.cfg.min_gpu_mem}",
@@ -191,7 +193,7 @@ class MotifPipeline:
 
         for i in range(start_run, self.cfg.num_runs + 1):
             self.run_step_final_rl(run_idx=i)
-            self.upload_wandb(run_idx=i)
+            # self.upload_wandb(run_idx=i)
 
     def run_all(self):
         full_raw_dir = os.path.join(WORKING_DIR, self.raw_data_dir)
@@ -234,7 +236,7 @@ class MotifPipeline:
         print("\nMotif Pipeline Completed Successfully!")
 
     def run_random_baseline(self):
-        print("\n--- Starting Super-Fast Random Agent Baseline (MiniHack) ---")
+        print("\n--- Starting Random Agent Baseline ---")
         
         experiment_name = f"{self.cfg.env}_random_baseline"
         
@@ -245,37 +247,34 @@ class MotifPipeline:
             f"--train_for_env_steps={self.cfg.final_train_steps}",
             "--learning_rate=0.0",
             "--exploration_loss_coeff=10.0", 
-            "--num_epochs=1",                
-            "--num_batches_per_epoch=1",     
-            "--encoder_mlp_layers=16",     
+            "--num_epochs=1",
+            "--encoder_mlp_layers=1",     
+            "--encoder_conv_mlp_layers=1",
             "--rnn_size=16",                 
-            "--num_workers=12",
+            "--num_workers=4",
             "--num_envs_per_worker=10",
             f"--device={self.cfg.device}",
         ] + self._get_wandb_flags()
         
-        wandb_override = [flag for flag in cmd if not flag.startswith("--wandb_run_name")]
-        wandb_override.append(f"--wandb_run_name=random_baseline_{self.cfg.env}")
-        
-        self._run_cmd(wandb_override, ignore_error=True)
+        self._run_cmd(cmd, ignore_error=True)
         
         if self.cfg.with_wandb:
-            target_dir = os.path.join(WORKING_DIR, "wandb", "latest-run")
-            print(f"\n--- Syncing Offline W&B Data from {target_dir} ---")
-            
-            sync_cmd = ["wandb", "sync", target_dir, f"--id=random_baseline_{self.cfg.env}"]
-            self._run_cmd(sync_cmd)
+            if self.cfg.wandb_mode == "offline":
+                target_dir = os.path.join(WORKING_DIR, "wandb", "latest-run")
+                print(f"\n--- Syncing Offline W&B Data from {target_dir} ---")
+                sync_cmd = ["wandb", "sync", target_dir, f"--id=random_baseline_{self.cfg.env}"]
+                self._run_cmd(sync_cmd)
 
 if __name__ == "__main__":
     ultimate_config = MotifConfig(
         env="MiniHack-Room-Ultimate-15x15-v0",
-        raw_data_dir="ultimate_score_diff_new",
-        annotated_data_dir="ultimate_score_diff_new",
+        raw_data_dir="ultimate_score_diff",
+        annotated_data_dir="ultimate_score_diff",
         
-        final_experiment="ultimate_score_int",
+        final_experiment="ultimate_ext",
         
         num_runs=3,
-        wandb_run_name="ultimate_score_int",
+        wandb_run_name="ultimate_ext",
         
         collection_iterations=10,
         steps_per_iteration=100_000,
@@ -287,8 +286,8 @@ if __name__ == "__main__":
         final_train_steps=10_000_000,
         blstats_keys=["hitpoints", "score"],
         
-        intrinsic_reward_coeff=0.1,
-        extrinsic_reward_coeff=0.0,
+        intrinsic_reward_coeff=0.0,
+        extrinsic_reward_coeff=0.1,
 
         reward_epochs=30,
 
@@ -301,25 +300,25 @@ if __name__ == "__main__":
 
     monster_config = MotifConfig(
         env="MiniHack-Room-Monster-15x15-v0",
-        raw_data_dir="monster_survival_diff_new",
-        annotated_data_dir="monster_survival_diff_new",
+        raw_data_dir="monster_score_diff",
+        annotated_data_dir="monster_score_diff",
         
-        final_experiment="monster_ext",
+        final_experiment="monster_score_int_ext",
         
         num_runs=3,
-        wandb_run_name="monster_ext",
+        wandb_run_name="monster_score_int_ext",
         
         collection_iterations=10,
         steps_per_iteration=10_000,
         episodes_per_iteration=100,
         
-        task="survival",
+        task="score",
         dataset_size=1000,
         
         final_train_steps=10_000_000,
         blstats_keys=["score", "hitpoints"],
         
-        intrinsic_reward_coeff=0.0,
+        intrinsic_reward_coeff=0.1,
         extrinsic_reward_coeff=0.1,
 
         reward_epochs=30,
@@ -331,6 +330,6 @@ if __name__ == "__main__":
         wandb_mode="offline" 
     )
     
-    pipeline = MotifPipeline(monster_config)
+    pipeline = MotifPipeline(ultimate_config)
     pipeline.run_all()
     # pipeline.run_random_baseline()
